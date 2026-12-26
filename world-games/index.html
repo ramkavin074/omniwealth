@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Global Cup Arena</title>
-<meta name="claude:search" content="An arcade sports game with football and cricket. Play a world cup with a national team, chase the Golden Star best player award over a season, or play a quick penalty shootout or super over. Works with keyboard or touch.">
+<meta name="claude:search" content="An arcade sports game with football and cricket. Play a world cup with a national team, chase the Golden Star best player award over a season, or play a quick penalty shootout or super over. Cricket matches include bowling and batting, and there are three difficulty levels. Works with keyboard or touch.">
 <style>
   :root{--bg:#0d1b2a;--card:#1b2b40;--line:#31476a;--text:#eef3fb;--mute:#9db0cc;--gold:#ffc93c;--green:#2e9e5b}
   *{box-sizing:border-box}
@@ -44,8 +44,9 @@ const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = rnd(0, i); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
-let save = { cup: null, career: null, cabinet: [] };
+let save = { cup: null, career: null, cabinet: [], level: 1 };
 try { save = Object.assign(save, JSON.parse(localStorage.getItem("gca-save") || "{}")); } catch (e) {}
+const lv = (easy, normal, hard) => [easy, normal, hard][save.level];
 const persist = () => { try { localStorage.setItem("gca-save", JSON.stringify(save)); } catch (e) {} };
 
 let stop = null;               // stops the running match loop and its listeners
@@ -60,6 +61,7 @@ const teamNames = () => TEAMS.map(t => t[0]);
 
 function home() {
   show(`<h1>🏆 Global Cup Arena</h1><p>Pick a mode.</p>
+  <div class="row">Difficulty: ${["Easy", "Normal", "Hard"].map((n, i) => `<button id="l${i}" class="${save.level === i ? "primary" : ""}" aria-pressed="${save.level === i}">${n}</button>`).join("")}</div>
   <div class="grid">
     <button id="fwc">⚽ Football World Cup</button>
     <button id="cwc">🏏 Cricket World Cup</button>
@@ -73,6 +75,7 @@ function home() {
   on("cwc", () => choose("Your cricket team", teamNames(), t => newCup("cricket", t)));
   on("star", career);
   on("cab", cabinet);
+  [0, 1, 2].forEach(i => on("l" + i, () => { save.level = i; persist(); home(); }));
   on("pen", () => choose("Your team", teamNames(), t => {
     const o = shuffle(teamNames().filter(x => x !== t))[0];
     shootout(t, o, (a, b) => result(a > b ? "You win!" : "You lose", `${t} ${a} – ${b} ${o}`, home));
@@ -149,14 +152,13 @@ function playCupMatch(m) {
       else finish(f, g);
     });
   } else {
-    const first = rnd(16, 28);
-    cricket({ team: c.me, target: first + 1, balls: 12, wickets: 3 }, runs => {
+    bowling({ team: c.me, opp, balls: 12, wickets: 3 }, first => cricket({ team: c.me, target: first + 1, balls: 12, wickets: 3 }, runs => {
       if (knockout && runs === first) {
         const t = rnd(8, 14);
         result("Tied!", `A super over decides it. Score ${t} to go through.`, () =>
           cricket({ team: c.me, target: t, balls: 6, wickets: 2 }, r => finish(runs, first, r >= t ? c.me : opp)));
       } else finish(runs, first);
-    });
+    }));
   }
 }
 function advance() {
@@ -213,7 +215,7 @@ function career() {
       const earned = f * 3 + (f > g ? 5 : f === g ? 2 : 0) + (g === 0 ? 2 : 0);
       k.played++; k.goals += f; k.pts += earned;
       k.seasonGoals += f;
-      k.rivals = k.rivals.map(v => v + rnd(1, 11));
+      k.rivals = k.rivals.map(v => v + rnd(lv(1, 1, 3), lv(9, 11, 12)));
       k.rivalGoals = k.rivalGoals.map(v => v + [0,0,0,1,1,2][rnd(0, 5)]);
       const won = [];
       if (k.played === SEASON) {
@@ -276,7 +278,7 @@ function football(me, opp, done) {
       if (isPass) pass(ball.owner);
       else kick(ball.owner, W + 20, clamp(200 + face.y * 70 + rnd(-18, 18), TOP - 15, BOT + 15), 450);
     } else if (ball.owner) {                       // tackle
-      if (Math.hypot(ball.owner.x - active.x, ball.owner.y - active.y) < 34 && Math.random() < .7) { ball.owner.stun = .8; ball.owner = active; }
+      if (Math.hypot(ball.owner.x - active.x, ball.owner.y - active.y) < 34 && Math.random() < lv(.85, .7, .55)) { ball.owner.stun = .8; ball.owner = active; }
       else active.stun = .35;
     }
   }
@@ -296,13 +298,13 @@ function football(me, opp, done) {
       const fwd = p.s ? -1 : 1, goalX = p.s ? 0 : W;
       if (!p.i) {                                  // keeper
         if (ball.owner === p) { pass(p); return; }
-        move(p, p.hx, clamp(ball.y, TOP + 8, BOT - 8), p.s ? 92 : 115, dt);
+        move(p, p.hx, clamp(ball.y, TOP + 8, BOT - 8), p.s ? lv(70, 92, 112) : 115, dt);
       } else if (ball.owner === p) {               // computer with the ball
-        move(p, goalX, 200 + (p.y < 200 ? -30 : 30), p.s ? 112 : 130, dt);
-        if (Math.abs(goalX - p.x) < 190 && Math.random() < dt * 2.2) kick(p, goalX + fwd * 20, rnd(TOP - 10, BOT + 10), 420);
+        move(p, goalX, 200 + (p.y < 200 ? -30 : 30), p.s ? lv(90, 112, 132) : 130, dt);
+        if (Math.abs(goalX - p.x) < 190 && Math.random() < dt * (p.s ? lv(1.3, 2.2, 3) : 2.2)) kick(p, goalX + fwd * 20, rnd(TOP - 10, BOT + 10), 420);
         else if (nearestFoe(p) < 30 && Math.random() < dt * 2) pass(p);
       } else if (p === chasers[p.s] && (!ball.owner || ball.owner.s !== p.s)) {
-        move(p, ball.x, ball.y, p.s ? 122 : 135, dt);
+        move(p, ball.x, ball.y, p.s ? lv(98, 122, 142) : 135, dt);
       } else {
         move(p, p.hx + (ball.x - W / 2) * .55, p.hy + (ball.y - H / 2) * .3, 105, dt);
       }
@@ -311,7 +313,7 @@ function football(me, opp, done) {
       const o = ball.owner, fx = o === active && !o.s ? face.x : (o.s ? -1 : 1), fy = o === active && !o.s ? face.y : 0;
       ball.x = o.x + fx * 11; ball.y = o.y + fy * 11;
       const thief = players.find(p => p.s !== o.s && p.stun <= 0 && Math.hypot(p.x - o.x, p.y - o.y) < 17);
-      if (thief && o.i && Math.random() < dt * (thief.s ? 1.3 : 2)) { o.stun = .7; ball.owner = thief; }
+      if (thief && o.i && Math.random() < dt * (thief.s ? lv(.7, 1.3, 2.2) : 2)) { o.stun = .7; ball.owner = thief; }
     } else {
       ball.x += ball.vx * dt; ball.y += ball.vy * dt;
       const drag = Math.pow(.45, dt); ball.vx *= drag; ball.vy *= drag;
@@ -388,7 +390,7 @@ function shootout(me, opp, done) {
     spots.forEach((s, i) => on("z" + i, () => {
       const other = rnd(0, 5);
       // Saved on an exact guess, or often when only the side is right.
-      const saved = other === i || (other % 3 === i % 3 && Math.random() < .5);
+      const saved = other === i || (other % 3 === i % 3 && Math.random() < (shooting ? lv(.25, .5, .75) : lv(.75, .5, .25)));
       const missed = !saved && i < 3 && Math.random() < .12;
       const scored = !saved && !missed;
       marks[turn % 2].push(scored); turn++;
@@ -403,6 +405,85 @@ function shootout(me, opp, done) {
   kickScreen("Best of five.");
 }
 
+/* ---------- Cricket bowling ---------- */
+function bowling({ team, opp, balls, wickets }, done) {
+  const kinds = ["Yorker", "Good length", "Bouncer"];
+  show(`<div class="score"><span>${opp} batting <span id="runs"></span></span><span id="left"></span></div>
+  <canvas id="field" width="640" height="300"></canvas>
+  <p id="msg">Pick a delivery, then press Release when the marker is in the yellow zone. Mix them up: repeating one is easier to hit.</p>
+  <div class="row">${kinds.map((k, i) => `<button id="d${i}">${k} (${i + 1})</button>`).join("")}</div>
+  <div class="row"><button class="primary" id="release">Release (Space)</button></div>
+  <button id="quit">Quit match</button>`);
+  on("quit", home);
+  const cv = document.getElementById("field"), ctx = cv.getContext("2d"), msg = document.getElementById("msg");
+  const zone = lv(.09, .065, .045), period = lv(1800, 1400, 1100);
+  let runs = 0, out = 0, bowled = 0, kind = 1, lastKind = null, flight = null, raf, over = false, start = performance.now();
+  const hud = () => {
+    document.getElementById("runs").textContent = `${runs}/${out}`;
+    document.getElementById("left").textContent = `${balls - bowled} balls left`;
+  };
+  const pick = i => { kind = i; kinds.forEach((_, j) => { document.getElementById("d" + j).className = j === i ? "primary" : ""; }); };
+  const marker = () => { const t = ((performance.now() - start) % period) / period; return t < .5 ? t * 2 : 2 - t * 2; };
+  const button = document.getElementById("release");
+  function release() {
+    if (flight || over) return;
+    const err = Math.abs(marker() - .5);
+    let text;
+    if (err > .4) { runs++; text = "Wide! 1 extra run, bowl it again."; flight = { start: performance.now(), kind }; }
+    else {
+      let grade = err <= zone ? 0 : err <= zone * 2.6 ? 1 : 2;
+      if (kind === lastKind) grade = Math.min(2, grade + 1);
+      // Chances of 0, 1, 2, 4, 6 runs and a wicket for each grade of ball.
+      const odds = [[40,22,5,3,0,30], [30,35,12,10,3,10], [10,25,20,28,12,5]][grade].slice();
+      odds[3] *= lv(.6, 1, 1.5); odds[4] *= lv(.6, 1, 1.5); odds[5] *= lv(1.4, 1, .7);
+      let r = Math.random() * odds.reduce((a, b) => a + b), i = 0;
+      while (r >= odds[i]) r -= odds[i++];
+      bowled++;
+      const got = [0, 1, 2, 4, 6, 0][i];
+      if (i === 5) out++; else runs += got;
+      text = `${["Great ball.", "Decent ball.", "Loose ball."][grade]} ${i === 5 ? "WICKET!" : got ? got + " run" + (got > 1 ? "s" : "") + " to them." : "Dot ball."}`;
+      lastKind = kind;
+      flight = { start: performance.now(), kind };
+    }
+    button.disabled = true;
+    msg.textContent = text; hud();
+    if (out >= wickets || bowled >= balls) {
+      over = true;
+      const btn = document.createElement("button");
+      btn.className = "primary"; btn.id = "chase"; btn.textContent = "Start your chase";
+      btn.onclick = () => done(runs);
+      msg.textContent = `${text} Innings over: ${opp} ${runs}/${out}. You need ${runs + 1}.`;
+      msg.after(btn);
+    }
+  }
+  function draw() {
+    ctx.fillStyle = "#2e9e5b"; ctx.fillRect(0, 0, 640, 300);
+    ctx.fillStyle = "#d9bd83"; ctx.fillRect(40, 100, 560, 90);
+    ctx.fillStyle = "#fff"; for (let i = 0; i < 3; i++) { ctx.fillRect(580 + i * 7, 120, 4, 50); ctx.fillRect(48 + i * 7, 120, 4, 50); }
+    [[95, color(team)], [535, color(opp)]].forEach(([x, c]) => { ctx.fillStyle = c; ctx.fillRect(x, 95, 16, 55); ctx.beginPath(); ctx.arc(x + 8, 84, 11, 0, 7); ctx.fill(); });
+    if (flight) {
+      const t = (performance.now() - flight.start) / 800;
+      const bounce = [.9, .68, .4][flight.kind], height = [8, 45, 110][flight.kind];
+      const y = t < bounce ? 90 + 80 * (t / bounce) : 170 - height * Math.min(1, (t - bounce) / (1 - bounce));
+      ctx.beginPath(); ctx.arc(110 + 425 * Math.min(1, t), y, 8, 0, 7); ctx.fillStyle = "#c22"; ctx.fill();
+      if (t > 1.1) { flight = null; start = performance.now(); button.disabled = over; }
+    }
+    ctx.fillStyle = "#0d1b2a"; ctx.fillRect(70, 240, 500, 22);
+    ctx.fillStyle = "#ffc93c"; ctx.fillRect(320 - 500 * zone, 240, 1000 * zone, 22);
+    ctx.fillStyle = "#fff"; ctx.fillRect(68 + 500 * marker(), 232, 5, 38);
+    raf = requestAnimationFrame(draw);
+  }
+  kinds.forEach((_, i) => on("d" + i, () => pick(i)));
+  button.onpointerdown = release;
+  const kd = e => {
+    if (e.key === " ") { e.preventDefault(); if (!e.repeat) release(); }
+    else if ("123".includes(e.key)) pick(+e.key - 1);
+  };
+  addEventListener("keydown", kd);
+  stop = () => { cancelAnimationFrame(raf); removeEventListener("keydown", kd); };
+  pick(1); hud(); raf = requestAnimationFrame(draw);
+}
+
 /* ---------- Cricket batting ---------- */
 function cricket({ team, target, balls, wickets }, done) {
   show(`<div class="score"><span>${team} <span id="runs"></span></span><span id="need"></span></div>
@@ -412,7 +493,7 @@ function cricket({ team, target, balls, wickets }, done) {
   <button id="quit">Quit match</button>`);
   on("quit", home);
   const cv = document.getElementById("field"), ctx = cv.getContext("2d"), msg = document.getElementById("msg");
-  const SWEET = .82;
+  const SWEET = .82, ease = lv(1.35, 1, .75);
   let runs = 0, out = 0, bowled = 0, ball = null, hit = null, raf, over = false;
   const hud = () => {
     document.getElementById("runs").textContent = `${runs}/${out}`;
@@ -420,7 +501,7 @@ function cricket({ team, target, balls, wickets }, done) {
   };
   function bowl() {
     if (ball || over) return;
-    hit = null; ball = { start: performance.now(), ms: rnd(900, 1500) };
+    hit = null; ball = { start: performance.now(), ms: rnd(900, 1500) * lv(1.2, 1, .85) };
     msg.textContent = "Here it comes…";
     document.getElementById("bowl").disabled = true;
   }
@@ -429,13 +510,13 @@ function cricket({ team, target, balls, wickets }, done) {
     const err = shot === null ? 1 : Math.abs(p - SWEET), r = Math.random();
     let got = 0, wicket = false, text;
     if (shot === null) { wicket = r < .45; text = wicket ? "Bowled! You did not play a shot." : "Left alone."; }
-    else if (err < .05) { got = [1, 4, 6][shot]; text = "Perfect timing!"; }
-    else if (err < .12) { got = [1, 2, r < .6 ? 4 : 2][shot]; wicket = shot === 2 && r > .9; text = "Well played."; }
-    else if (err < .2) { got = [0, 1, 1][shot]; wicket = r < [.05, .18, .4][shot]; text = "Mistimed."; }
+    else if (err < .05 * ease) { got = [1, 4, 6][shot]; text = "Perfect timing!"; }
+    else if (err < .12 * ease) { got = [1, 2, r < .6 ? 4 : 2][shot]; wicket = shot === 2 && r > .9; text = "Well played."; }
+    else if (err < .2 * ease) { got = [0, 1, 1][shot]; wicket = r < [.05, .18, .4][shot]; text = "Mistimed."; }
     else { wicket = r < [.3, .55, .7][shot]; text = "Missed it."; }
     if (wicket) { got = 0; out++; if (shot !== null) text += " OUT!"; } else runs += got;
     if (shot !== null && !wicket) text += got ? ` ${got} run${got > 1 ? "s" : ""}.` : " No run.";
-    if (shot !== null && err < .2) hit = { start: performance.now(), dist: got };
+    if (shot !== null && err < .2 * ease) hit = { start: performance.now(), dist: got };
     msg.textContent = text; hud();
     document.getElementById("bowl").disabled = false;
     if (runs >= target || out >= wickets || bowled >= balls) {
@@ -453,7 +534,7 @@ function cricket({ team, target, balls, wickets }, done) {
   function draw() {
     ctx.fillStyle = "#2e9e5b"; ctx.fillRect(0, 0, 640, 300);
     ctx.fillStyle = "#d9bd83"; ctx.fillRect(40, 130, 560, 90);
-    ctx.fillStyle = "#ffc93c88"; ctx.fillRect(60 + 500 * (SWEET - .06), 130, 500 * .12, 90);
+    ctx.fillStyle = "#ffc93c88"; ctx.fillRect(60 + 500 * (SWEET - .06 * ease), 130, 500 * .12 * ease, 90);
     ctx.fillStyle = "#fff"; for (let i = 0; i < 3; i++) { ctx.fillRect(580 + i * 7, 150, 4, 50); ctx.fillRect(48 + i * 7, 150, 4, 50); }
     ctx.fillStyle = color(team); ctx.fillRect(535, 125, 16, 55); ctx.beginPath(); ctx.arc(543, 114, 11, 0, 7); ctx.fill();
     ctx.strokeStyle = "#8a5a2b"; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(536, 155); ctx.lineTo(hit ? 500 : 530, hit ? 135 : 205); ctx.stroke();
