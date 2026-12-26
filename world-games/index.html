@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Global Cup Arena</title>
-<meta name="claude:search" content="An arcade sports game with football and cricket. Play a world cup with a national team, chase the Golden Star best player award over a season, or play a quick penalty shootout or super over. Cricket matches include bowling and batting, and there are three difficulty levels. Works with keyboard or touch.">
+<meta name="claude:search" content="An arcade sports game with football and cricket in 3D. Play a world cup with a national team, chase the Golden Star best player award over a season, or play a quick penalty shootout or super over. Cricket matches include bowling and batting, and there are three difficulty levels. Works with keyboard or touch.">
 <style>
   :root{--bg:#0d1b2a;--card:#1b2b40;--line:#31476a;--text:#eef3fb;--mute:#9db0cc;--gold:#ffc93c;--green:#2e9e5b}
   *{box-sizing:border-box}
@@ -31,6 +31,7 @@
 </head>
 <body>
 <main id="app"></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
 "use strict";
 const app = document.getElementById("app");
@@ -151,6 +152,182 @@ function man(ctx, x, y, scale, shirt, stride, number, skin = "#c99670") {
   ctx.fillStyle = "#231a14"; ctx.beginPath(); ctx.arc(0, -32.5, 4.5, Math.PI, 0); ctx.fill();
   if (number) { ctx.fillStyle = "#fff"; ctx.font = "bold 8px system-ui"; ctx.textAlign = "center"; ctx.fillText(number, 0, -16); }
   ctx.restore();
+}
+
+/* ---------- 3D view (three.js). If it cannot load, the 2D drawing below is used. ---------- */
+let renderer = null;
+// Puts a 3D canvas under the 2D one, which then only draws text and meters on top.
+function stage3d(cv) {
+  if (!window.THREE) return null;
+  try { renderer = renderer || new THREE.WebGLRenderer({ antialias: true }); } catch (e) { return null; }
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  renderer.setSize(640, cv.height, false);
+  const wrap = document.createElement("div"); wrap.style.position = "relative"; cv.before(wrap);
+  renderer.domElement.style.cssText = "display:block;width:100%;height:auto;border-radius:12px";
+  wrap.append(renderer.domElement, cv);
+  cv.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%";
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 640 / cv.height, .1, 500);
+  scene.background = new THREE.Color("#0f1d3d");
+  scene.add(new THREE.HemisphereLight("#dfe9ff", "#2b4a30", .85));
+  const sun = new THREE.DirectionalLight("#ffffff", .55); sun.position.set(20, 40, 25); scene.add(sun);
+  return { scene, camera, render: () => renderer.render(scene, camera), dispose: () => scene.traverse(o => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); }
+  }) };
+}
+const paint = (c, extra) => new THREE.MeshLambertMaterial(Object.assign({ color: c }, extra));
+function mesh(parent, geometry, material, x = 0, y = 0, z = 0) {
+  const m = new THREE.Mesh(geometry, material); m.position.set(x, y, z); parent.add(m); return m;
+}
+const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+const ball3 = (r, n = 14) => new THREE.SphereGeometry(r, n, n);
+const tube = (a, b, h) => new THREE.CylinderGeometry(a, b, h, 8);
+function picture(w, h, draw) {
+  const c = document.createElement("canvas"); c.width = w; c.height = h; draw(c.getContext("2d"));
+  return new THREE.CanvasTexture(c);
+}
+function crowdStand(scene, width, x, z, turn) {
+  const tex = picture(512, 128, g => {
+    g.fillStyle = "#1a2236"; g.fillRect(0, 0, 512, 128);
+    const faces = ["#f2d3b1", "#c99670", "#8d5a3b", "#e8e8e8", "#d7263d", "#1d6fe0", "#ffc93c"];
+    for (let y = 4; y < 128; y += 8) for (let i = 2; i < 512; i += 7) { g.fillStyle = faces[rnd(0, 6)]; g.fillRect(i, y + rnd(-1, 1), 4, 5); }
+  });
+  const ads = picture(512, 24, g => {
+    g.fillStyle = "#0d1b2a"; g.fillRect(0, 0, 512, 24); g.fillStyle = "#ffc93c"; g.font = "bold 16px system-ui";
+    g.fillText("GLOBAL CUP ARENA", 30, 18); g.fillText("GLOBAL CUP ARENA", 300, 18);
+  });
+  const stand = new THREE.Group(); stand.position.set(x, 0, z); stand.rotation.y = turn; scene.add(stand);
+  const seats = mesh(stand, new THREE.PlaneGeometry(width, 16), new THREE.MeshBasicMaterial({ map: tex }), 0, 7.5, -4);
+  seats.rotation.x = -.6;
+  mesh(stand, new THREE.PlaneGeometry(width, 1.6), new THREE.MeshBasicMaterial({ map: ads }), 0, .8, 1.5);
+}
+function floodlight(scene, x, z) {
+  mesh(scene, tube(.3, .4, 24), paint("#aab4c8"), x, 12, z);
+  mesh(scene, box(5, 2, .6), new THREE.MeshBasicMaterial({ color: "#fffbe8" }), x, 24, z);
+}
+// A jointed player, about 2 units tall, facing +z.
+function person(shirt, number, skin = "#c99670") {
+  const g = new THREE.Group(), flesh = paint(skin), top = paint(shirt), white = paint("#f4f4f4"), boot = paint("#141414");
+  const shade = mesh(g, new THREE.CircleGeometry(.45, 16), new THREE.MeshBasicMaterial({ color: "#000", transparent: true, opacity: .3 }), 0, .02, 0);
+  shade.rotation.x = -Math.PI / 2;
+  const limb = (x, y, len, mat) => { const j = new THREE.Group(); j.position.set(x, y, 0); g.add(j); mesh(j, tube(.11, .09, len), mat, 0, -len / 2, 0); return j; };
+  const legs = [-.16, .16].map(x => { const j = limb(x, .95, .9, flesh); mesh(j, tube(.14, .12, .35), white, 0, -.17, 0); mesh(j, box(.2, .14, .34), boot, 0, -.9, .06); return j; });
+  const arms = [-.4, .4].map(x => { const j = limb(x, 1.55, .65, flesh); mesh(j, tube(.13, .11, .26), top, 0, -.12, 0); return j; });
+  mesh(g, box(.62, .68, .32), top, 0, 1.3, 0);
+  mesh(g, ball3(.21), flesh, 0, 1.9, 0);
+  mesh(g, new THREE.SphereGeometry(.225, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2.2), paint("#231a14"), 0, 1.93, -.02);
+  if (number) {
+    const tex = picture(64, 64, c => { c.fillStyle = "#fff"; c.font = "bold 46px system-ui"; c.textAlign = "center"; c.fillText(number, 32, 48); });
+    const label = mesh(g, new THREE.PlaneGeometry(.45, .45), new THREE.MeshBasicMaterial({ map: tex, transparent: true }), 0, 1.33, -.17);
+    label.rotation.y = Math.PI;
+  }
+  g.userData = { legs, arms };
+  return g;
+}
+function pose(g, stride) {
+  const a = Math.sin(stride) * .8;
+  g.userData.legs.forEach((l, i) => { l.rotation.x = i ? -a : a; });
+  g.userData.arms.forEach((l, i) => { l.rotation.x = i ? a * .7 : -a * .7; });
+}
+
+function football3d(cv, players, kit) {
+  const view = stage3d(cv); if (!view) return null;
+  const { scene, camera } = view;
+  const turf = picture(1280, 800, g => {
+    g.scale(2, 2);
+    for (let i = 0; i < 10; i++) { g.fillStyle = i % 2 ? "#2a9153" : "#31a35f"; g.fillRect(i * 64, 0, 64, 400); }
+    g.strokeStyle = "#fff"; g.lineWidth = 2;
+    [[6, 6, 628, 388], [6, 90, 90, 220], [544, 90, 90, 220], [6, 140, 34, 120], [600, 140, 34, 120]].forEach(r => g.strokeRect(...r));
+    g.beginPath(); g.moveTo(320, 6); g.lineTo(320, 394); g.moveTo(376, 200); g.arc(320, 200, 56, 0, 7); g.stroke();
+  });
+  const flat = (w, h, mat, y) => { const m = mesh(scene, new THREE.PlaneGeometry(w, h), mat, 0, y, 0); m.rotation.x = -Math.PI / 2; };
+  flat(100, 70, paint("#1f6b3d"), -.05);
+  flat(64, 40, paint("#ffffff", { map: turf }), 0);
+  crowdStand(scene, 84, 0, -25, 0); crowdStand(scene, 52, -40, 0, Math.PI / 2); crowdStand(scene, 52, 40, 0, -Math.PI / 2);
+  [[-38, -28], [38, -28]].forEach(f => floodlight(scene, ...f));
+  const white = paint("#ffffff"), net = new THREE.MeshBasicMaterial({ color: "#fff", wireframe: true, transparent: true, opacity: .35 });
+  [-1, 1].forEach(side => {
+    const x = side * 31.4;
+    [-6, 6].forEach(z => mesh(scene, tube(.2, .2, 4), white, x, 2, z));
+    mesh(scene, box(.35, .35, 12.3), white, x, 4, 0);
+    mesh(scene, new THREE.BoxGeometry(2.4, 4, 12, 4, 6, 16), net, x + side * 1.2, 2, 0);
+  });
+  const men = players.map((p, n) => {
+    const m = person(p.i ? kit[p.s] : p.s ? "#8e44ad" : "#00a6a6", p.i ? p.i + 6 : 1, ["#f2d3b1", "#c99670", "#8d5a3b"][(n * 7) % 3]);
+    m.scale.setScalar(1.55); scene.add(m); return { m, x: p.x, y: p.y, a: 0 };
+  });
+  const ring = mesh(scene, new THREE.RingGeometry(1, 1.35, 24), new THREE.MeshBasicMaterial({ color: "#fff", side: THREE.DoubleSide }), 0, .06, 0);
+  ring.rotation.x = -Math.PI / 2;
+  const sphere = new THREE.Group(); scene.add(sphere);
+  mesh(sphere, new THREE.IcosahedronGeometry(.55, 1), paint("#ffffff", { flatShading: true }));
+  mesh(sphere, new THREE.IcosahedronGeometry(.57, 0), new THREE.MeshBasicMaterial({ color: "#222", wireframe: true }));
+  let camX = 0;
+  return { dispose: view.dispose, render(ball, active) {
+    players.forEach((p, i) => {
+      const o = men[i], dx = p.x - o.x, dy = p.y - o.y, moved = Math.hypot(dx, dy);
+      if (moved > .2 && moved < 20) { o.a += moved * .22; o.m.rotation.y = Math.atan2(dx, dy); pose(o.m, o.a); } else pose(o.m, 0);
+      o.x = p.x; o.y = p.y; o.m.position.set((p.x - 320) / 10, 0, (p.y - 200) / 10);
+    });
+    ring.position.set((active.x - 320) / 10, .06, (active.y - 200) / 10);
+    const speed = ball.owner ? 0 : Math.hypot(ball.vx, ball.vy);
+    sphere.position.set((ball.x - 320) / 10, .55 + Math.min(2.2, speed / 200) * Math.abs(Math.sin(performance.now() / 150)), (ball.y - 200) / 10);
+    sphere.rotation.z -= speed / 4000; sphere.rotation.x += speed / 6000;
+    camX += (clamp(sphere.position.x * .75, -15, 15) - camX) * .08;
+    camera.position.set(camX, 24, 37); camera.lookAt(camX, 0, 0);
+    view.render();
+  } };
+}
+
+// Cricket uses the same numbers as the 2D view: x across, z from 0 (near) to 1 (far), height.
+const spot = (x, z, height = 0) => [x / 60, height / 60, -z * 22];
+function cricket3d(cv, batShirt, bowlShirt) {
+  const view = stage3d(cv); if (!view) return null;
+  const { scene, camera } = view;
+  camera.position.set(.5, 3.6, 4.5); camera.lookAt(0, .6, -11);
+  const disc = (r, mat, y, z) => { const m = mesh(scene, new THREE.CircleGeometry(r, 64), mat, 0, y, z); m.rotation.x = -Math.PI / 2; return m; };
+  disc(70, paint("#1f7a43"), -.05, -11); disc(38, paint("#35a45e"), 0, -11);
+  const rope = mesh(scene, new THREE.TorusGeometry(38, .15, 6, 90), paint("#ffffff"), 0, .1, -11); rope.rotation.x = Math.PI / 2;
+  const flat = (w, h, color, y, z) => { const m = mesh(scene, new THREE.PlaneGeometry(w, h), paint(color), 0, y, z); m.rotation.x = -Math.PI / 2; };
+  flat(4, 26, "#cfb07a", .02, -11);
+  [.1, .95].forEach(z => flat(5, .15, "#ffffff", .03, -z * 22));
+  for (let i = 0; i < 9; i++) { const a = -Math.PI * .1 - i * Math.PI * .1; crowdStand(scene, 17, Math.cos(a) * 44, -11 + Math.sin(a) * 44, -a - Math.PI / 2); }
+  [[-36, -44], [36, -44]].forEach(f => floodlight(scene, ...f));
+  const wood = paint("#f3e2b3");
+  const wickets = z => [-.27, 0, .27].map(x => { const g = new THREE.Group(); g.position.set(x, 0, -z * 22); scene.add(g); mesh(g, tube(.05, .05, .9), wood, 0, .45, 0); return g; });
+  const near = wickets(.05), far = wickets(.98);
+  const place = (m, x, z, turn = 0) => { m.position.set(...spot(x, z)); m.rotation.y = turn; scene.add(m); return m; };
+  const batting = place(person(batShirt, "18"), -48, .14, Math.PI / 2 + .5);
+  mesh(batting, ball3(.24), paint(batShirt), 0, 1.97, 0).scale.y = .7;
+  batting.userData.legs.forEach(l => mesh(l, box(.3, .6, .26), paint("#f4f4f4"), 0, -.6, .03));
+  const bat = new THREE.Group(); bat.position.set(0, 1.25, .35); batting.add(bat);
+  mesh(bat, tube(.05, .05, .35), paint("#222222"), 0, -.1, 0); mesh(bat, box(.18, .8, .08), paint("#e0b877"), 0, -.65, 0);
+  const bowler = place(person(bowlShirt, "11"), -80, .98);
+  [[-420, .55], [430, .6], [-260, .95], [300, 1.15], [-90, 1.55], [200, 1.4]].forEach(([x, z]) => place(person(bowlShirt, ""), x, z, 0));
+  place(person("#222b3a", ""), 70, 1.04);
+  const zone = mesh(scene, new THREE.PlaneGeometry(4, 1), new THREE.MeshBasicMaterial({ color: "#ffc93c", transparent: true, opacity: .45 }), 0, .05, 0);
+  zone.rotation.x = -Math.PI / 2;
+  const red = new THREE.Group(); scene.add(red);
+  mesh(red, ball3(.14), paint("#c0141c")); mesh(red, new THREE.TorusGeometry(.142, .012, 6, 24), paint("#ffffff"));
+  const shade = mesh(scene, new THREE.CircleGeometry(.16, 12), new THREE.MeshBasicMaterial({ color: "#000", transparent: true, opacity: .4 }), 0, .06, 0);
+  shade.rotation.x = -Math.PI / 2;
+  // state: ball [x, z, height] or null; bowlerAt [x, z]; run (stride); swung; broken "near"/"far"; zone [zNear, zFar]
+  return { dispose: view.dispose, render(state) {
+    red.visible = shade.visible = !!state.ball;
+    if (state.ball) {
+      const [x, y, z] = spot(...state.ball); red.position.set(x, y + .14, z); red.rotation.x -= .3; shade.position.set(x, .06, z);
+    }
+    batting.position.set(...spot(...(state.batterAt || [-48, .14])));
+    bowler.position.set(...spot(...state.bowlerAt)); pose(bowler, state.run || 0);
+    if (state.run) bowler.userData.arms[1].rotation.x = -state.run * 2;
+    batting.userData.arms.forEach(a => { a.rotation.x = -.7; });
+    bat.rotation.x = state.swung ? -2.2 : -.25;
+    [[near, "near"], [far, "far"]].forEach(([set, name]) => set.forEach((g, i) => {
+      const down = state.broken === name; g.rotation.z = down ? (1 - i) * .7 : 0; g.rotation.x = down && i === 1 ? -1 : 0;
+    }));
+    zone.visible = !!state.zone;
+    if (state.zone) { zone.position.z = -(state.zone[0] + state.zone[1]) * 11; zone.scale.y = (state.zone[1] - state.zone[0]) * 22; }
+    view.render();
+  } };
 }
 
 /* ---------- World Cup ---------- */
@@ -293,8 +470,10 @@ function football(me, opp, done) {
   on("quit", home);
   const cv = document.getElementById("pitch"), ctx = cv.getContext("2d");
   const W = 640, H = 400, TOP = 140, BOT = 260;
-  const clash = color(me) === color(opp) || (color(me) === "#111111" && color(opp) === "#444444") || (color(opp) === "#111111" && color(me) === "#444444");
-  const kit = [color(me), clash ? "#ff7a00" : color(opp)];
+  // Change the away kit when the two colours look alike.
+  const rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+  const alike = (a, b) => Math.hypot(...rgb(a).map((v, i) => v - rgb(b)[i])) < 110;
+  const kit = [color(me), [color(opp), "#d7263d", "#111111"].find(c => !alike(c, color(me)))];
   const spots = [[30,200],[160,110],[160,290],[260,160],[300,250]];
   const players = [0, 1].flatMap(s => spots.map(([x, y], i) => ({ s, i, hx: s ? W - x : x, hy: y, x: 0, y: 0, stun: 0 })));
   const ball = { x: 0, y: 0, vx: 0, vy: 0, owner: null, free: 0 };
@@ -412,13 +591,14 @@ function football(me, opp, done) {
   const P = (x, y, z = 0) => [320 + (x - 320) * sc(y) * .98, 122 + y / H * 292 - z * sc(y)];
   const path = (points, close) => { ctx.beginPath(); points.forEach((q, i) => { const [X, Y] = P(q[0], q[1], q[2]); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }); if (close) ctx.closePath(); };
   const stride = players.map(() => ({ x: 0, y: 0, a: 0 }));
+  const view = football3d(cv, players, kit);
   function goalFrame(x, back) {
     ctx.strokeStyle = "#ffffff55"; ctx.lineWidth = 1;
     for (let y = TOP; y <= BOT; y += 15) { path([[x, y, 44], [back, y, 30], [back, y, 0]]); ctx.stroke(); }
     for (let z = 0; z <= 30; z += 10) { path([[back, TOP, z], [back, BOT, z]]); ctx.stroke(); }
     ctx.strokeStyle = "#fff"; ctx.lineWidth = 4; path([[x, TOP, 0], [x, TOP, 44], [x, BOT, 44], [x, BOT, 0]]); ctx.stroke();
   }
-  function draw() {
+  function draw2d() {
     ctx.fillStyle = "#1f6b3d"; ctx.fillRect(0, 0, 640, 430); ctx.drawImage(stands, 0, 0);
     for (let i = 0; i < 10; i++) { ctx.fillStyle = i % 2 ? "#2a9153" : "#31a35f"; path([[i * 64, 0], [i * 64 + 64, 0], [i * 64 + 64, H], [i * 64, H]], true); ctx.fill(); }
     ctx.strokeStyle = "#ffffffcc"; ctx.lineWidth = 2;
@@ -441,6 +621,10 @@ function football(me, opp, done) {
       ctx.fillStyle = "#222"; ctx.beginPath(); ctx.arc(X, Y - r - lift, r * .4, 0, 7); ctx.fill();
     } });
     things.sort((a, b) => a.y - b.y).forEach(t => t.draw());
+  }
+  function draw() {
+    if (view) { ctx.clearRect(0, 0, 640, 430); view.render(ball, active); }
+    else draw2d();
     if (bannerFor > 0) {
       ctx.fillStyle = "#000a"; ctx.fillRect(0, 222, 640, 56);
       ctx.fillStyle = "#ffc93c"; ctx.font = "bold 34px system-ui"; ctx.textAlign = "center"; ctx.fillText(banner, 320, 262); ctx.textAlign = "start";
@@ -475,7 +659,7 @@ function football(me, opp, done) {
   pad.onpointerup = pad.onpointercancel = release;
   document.getElementById("shoot").onpointerdown = () => action(false);
   document.getElementById("pass").onpointerdown = () => action(true);
-  stop = () => { cancelAnimationFrame(raf); removeEventListener("keydown", kd); removeEventListener("keyup", ku); };
+  stop = () => { cancelAnimationFrame(raf); removeEventListener("keydown", kd); removeEventListener("keyup", ku); if (view) view.dispose(); };
   kickoff(0); raf = requestAnimationFrame(frame);
 }
 
@@ -593,20 +777,27 @@ function bowling({ team, opp, balls, wickets }, done) {
       msg.after(btn);
     }
   }
+  const view = cricket3d(cv, color(opp), color(team));
   function draw() {
-    ground(ctx, stands);
+    if (view) ctx.clearRect(0, 0, 640, 360); else ground(ctx, stands);
     const t = flight ? (performance.now() - flight.start) / 800 : -1;
-    stumps(ctx, .98, t > 1 && flight.wicket);
-    batter(ctx, -30, .92, color(opp), t > .9 && !flight.wicket);
+    if (!view) { stumps(ctx, .98, t > 1 && flight.wicket); batter(ctx, -30, .92, color(opp), t > .9 && !flight.wicket); }
+    let at3 = null;
+    const swung = t > .9 && !!flight && !flight.wicket, broken = t > 1 && flight && flight.wicket ? "far" : null;
     if (flight) {
       const bounce = [.9, .68, .4][flight.kind], rise = [8, 45, 120][flight.kind], q = Math.min(1, t);
       const height = t < bounce ? 130 * (1 - t / bounce) : rise * Math.min(1, (t - bounce) / (1 - bounce));
-      leather(ctx, 0, .08 + .84 * q, height);
+      at3 = [0, .08 + .84 * q, height];
+      if (!view) leather(ctx, ...at3);
       if (t > 1.1) { flight = null; start = performance.now(); button.disabled = over; }
     }
-    // The bowler runs a few steps and stands at the near end.
-    man(ctx, ...at(-95, .12), depth(.12) * 3.2, color(team), flight ? performance.now() / 70 : 0, "11");
-    stumps(ctx, .05);
+    const run = flight ? performance.now() / 110 : 0;
+    if (view) view.render({ ball: at3, batterAt: [-40, .92], bowlerAt: [-85, .08], run, swung, broken });
+    else {
+      // The bowler runs a few steps and stands at the near end.
+      man(ctx, ...at(-95, .12), depth(.12) * 3.2, color(team), flight ? performance.now() / 70 : 0, "11");
+      stumps(ctx, .05);
+    }
     ctx.fillStyle = "#0d1b2a"; ctx.fillRect(70, 326, 500, 22);
     ctx.fillStyle = "#ffc93c"; ctx.fillRect(320 - 500 * zone, 326, 1000 * zone, 22);
     ctx.fillStyle = "#fff"; ctx.fillRect(68 + 500 * marker(), 318, 5, 38);
@@ -619,7 +810,7 @@ function bowling({ team, opp, balls, wickets }, done) {
     else if ("123".includes(e.key)) pick(+e.key - 1);
   };
   addEventListener("keydown", kd);
-  stop = () => { cancelAnimationFrame(raf); removeEventListener("keydown", kd); };
+  stop = () => { cancelAnimationFrame(raf); removeEventListener("keydown", kd); if (view) view.dispose(); };
   pick(1); hud(); raf = requestAnimationFrame(draw);
 }
 
@@ -677,24 +868,35 @@ function cricket({ team, target, balls, wickets }, done) {
   const swing = s => { if (ball) settle(s, progress()); };
   // The ball reaches the bat (z = .14) exactly when the timing is perfect.
   const zAt = p => Math.max(-.05, .95 - (p / SWEET) * .81);
-  function draw() {
-    ground(ctx, stands);
-    const p = ball ? progress() : 0;
-    stumps(ctx, .98);
-    man(ctx, ...at(-60, ball ? .98 - Math.min(p, .2) : 1), depth(.95) * 3.2, "#8e44ad", ball && p < .25 ? performance.now() / 60 : 0, "11");
-    ctx.fillStyle = "#ffc93c66"; ctx.beginPath();
-    const near = zAt(SWEET + .06 * ease), far = zAt(SWEET - .06 * ease);
-    [[-120, near], [120, near], [120, far], [-120, far]].forEach(([x, z], i) => { const q = at(x, z); i ? ctx.lineTo(...q) : ctx.moveTo(...q); }); ctx.fill();
-    stumps(ctx, .05, broke);
-    batter(ctx, -62, .14, color(team), !!hit);
+  const view = cricket3d(cv, color(team), "#8e44ad");
+  // Where the ball is now, as [x, z, height].
+  function where(p) {
     if (ball) {
       const travel = p / SWEET, bounce = .62;
-      leather(ctx, 0, zAt(p), travel < bounce ? 120 * (1 - travel / bounce) : 55 * Math.min(1.4, (travel - bounce) / (1 - bounce)));
-      if (p > 1.02) settle(null, p);
-    } else if (hit) {
-      const t = Math.min(1, (performance.now() - hit.start) / 1100);
-      leather(ctx, hit.side * t * (80 + hit.dist * 60), .14 + t * (.2 + hit.dist * .45), 30 + Math.sin(t * Math.PI) * (hit.dist === 6 ? 420 : hit.dist * 12));
+      return [0, zAt(p), travel < bounce ? 120 * (1 - travel / bounce) : 55 * Math.min(1.4, (travel - bounce) / (1 - bounce))];
     }
+    if (!hit) return null;
+    const t = Math.min(1, (performance.now() - hit.start) / 1100);
+    return [hit.side * t * (80 + hit.dist * 60), .14 + t * (.2 + hit.dist * .45), 30 + Math.sin(t * Math.PI) * (hit.dist === 6 ? 420 : hit.dist * 12)];
+  }
+  function draw() {
+    const p = ball ? progress() : 0;
+    const zone = [zAt(SWEET + .06 * ease), zAt(SWEET - .06 * ease)];
+    const bowlerAt = [-60, ball ? .98 - Math.min(p, .2) : 1], run = ball && p < .25 ? performance.now() / 90 : 0;
+    if (view) {
+      ctx.clearRect(0, 0, 640, 360);
+      view.render({ ball: where(p), bowlerAt, run, swung: !!hit, broken: broke ? "near" : null, zone });
+    } else {
+      ground(ctx, stands);
+      stumps(ctx, .98);
+      man(ctx, ...at(...bowlerAt), depth(.95) * 3.2, "#8e44ad", run * 1.5, "11");
+      ctx.fillStyle = "#ffc93c66"; ctx.beginPath();
+      [[-120, zone[0]], [120, zone[0]], [120, zone[1]], [-120, zone[1]]].forEach(([x, z], i) => { const q = at(x, z); i ? ctx.lineTo(...q) : ctx.moveTo(...q); }); ctx.fill();
+      stumps(ctx, .05, broke);
+      batter(ctx, -62, .14, color(team), !!hit);
+      const b = where(p); if (b) leather(ctx, ...b);
+    }
+    if (ball && p > 1.02) settle(null, p);
     if (speed) { ctx.fillStyle = "#000a"; ctx.fillRect(506, 118, 124, 26); ctx.fillStyle = "#fff"; ctx.font = "bold 15px system-ui"; ctx.fillText(speed + " km/h", 532, 136); }
     raf = requestAnimationFrame(draw);
   }
@@ -705,7 +907,7 @@ function cricket({ team, target, balls, wickets }, done) {
     else if ("123".includes(e.key) && !e.repeat) swing(+e.key - 1);
   };
   addEventListener("keydown", kd);
-  stop = () => { cancelAnimationFrame(raf); removeEventListener("keydown", kd); };
+  stop = () => { cancelAnimationFrame(raf); removeEventListener("keydown", kd); if (view) view.dispose(); };
   hud(); raf = requestAnimationFrame(draw);
 }
 home();
