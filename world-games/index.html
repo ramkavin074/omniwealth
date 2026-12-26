@@ -24,6 +24,7 @@
   .pad{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:10px}
   #stick{width:130px;height:130px;border-radius:50%;background:var(--card);border:2px solid var(--line);position:relative;touch-action:none;flex:none}
   #knob{width:54px;height:54px;border-radius:50%;background:var(--gold);position:absolute;left:36px;top:36px;pointer-events:none}
+  .pad .row{flex:1;justify-content:flex-end}#shoot,#pass{min-height:66px;flex:1;font-size:18px}
   .goal{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;border:6px solid #fff;border-bottom:0;border-radius:6px 6px 0 0;padding:6px;background:#17623a}
   .goal button{height:74px;background:#ffffff14}
   input{font:inherit;padding:11px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);max-width:100%}
@@ -45,7 +46,7 @@ const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = rnd(0, i); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
-let save = { cup: null, career: null, cabinet: [], level: 1, fps: true };
+let save = { cup: null, career: null, cabinet: [], level: 1, fps: true, assist: true };
 try { save = Object.assign(save, JSON.parse(localStorage.getItem("gca-save") || "{}")); } catch (e) {}
 const lv = (easy, normal, hard) => [easy, normal, hard][save.level];
 const persist = () => { try { localStorage.setItem("gca-save", JSON.stringify(save)); } catch (e) {} };
@@ -63,7 +64,7 @@ const teamNames = () => TEAMS.map(t => t[0]);
 function home() {
   show(`<h1>🏆 Global Cup Arena</h1><p>Pick a mode.</p>
   <div class="row">Difficulty: ${["Easy", "Normal", "Hard"].map((n, i) => `<button id="l${i}" class="${save.level === i ? "primary" : ""}" aria-pressed="${save.level === i}">${n}</button>`).join("")}</div>
-  <div class="row"><button id="snd">${save.mute ? "🔇 Sound off" : "🔊 Sound on"}</button><button id="cam">🎥 ${save.fps ? "First-person view" : "TV view"}</button></div>
+  <div class="row"><button id="snd">${save.mute ? "🔇 Sound off" : "🔊 Sound on"}</button><button id="cam">🎥 ${save.fps ? "First-person view" : "TV view"}</button><button id="easy">🎮 Easy controls: ${save.assist ? "on" : "off"}</button></div>
   <div class="grid">
     <button id="fwc">⚽ Football World Cup</button>
     <button id="cwc">🏏 Cricket World Cup</button>
@@ -77,6 +78,7 @@ function home() {
   on("cwc", () => choose("Your cricket team", teamNames(), t => newCup("cricket", t)));
   on("star", career);
   on("cab", cabinet);
+  on("easy", () => { save.assist = !save.assist; persist(); home(); });
   on("cam", () => { save.fps = !save.fps; persist(); home(); });
   on("snd", () => { save.mute = !save.mute; persist(); home(); });
   [0, 1, 2].forEach(i => on("l" + i, () => { save.level = i; persist(); home(); }));
@@ -499,6 +501,7 @@ function football(me, opp, done) {
   show(`<div class="score"><span style="border-bottom:4px solid ${color(me)}">${me} <span id="s0">0</span></span><span id="clock"></span><span style="border-bottom:4px solid ${color(opp)}"><span id="s1">0</span> ${opp}</span></div>
   <canvas id="pitch" width="640" height="430"></canvas>
   <div class="pad"><div id="stick"><div id="knob"></div></div><div class="row"><button id="pass">Pass (K)</button><button class="primary" id="shoot">Shoot / Tackle (Space)</button></div></div>
+  <p id="tip">${save.assist ? "<b>Easy controls:</b> let go and your player chases and tackles by itself. With the ball, run forward and tap Shoot." : ""}</p>
   <p id="help">You attack to the right. Move with arrow keys, WASD or the stick. The player with the white ring is yours.</p><button id="quit">Quit match</button>`);
   on("quit", home);
   const cv = document.getElementById("pitch"), ctx = cv.getContext("2d");
@@ -577,7 +580,14 @@ function football(me, opp, done) {
     let iy = (keys.ArrowDown || keys.s ? 1 : 0) - (keys.ArrowUp || keys.w ? 1 : 0) + stick.y;
     if (fps) {
       // Turn with arrows or the stick; run and sidestep relative to where you look.
-      yaw += ((keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0) + stick.x) * 2.6 * dt;
+      const turn = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0) + (Math.abs(stick.x) > .25 ? stick.x : 0);
+      yaw += turn * (assist ? 1.8 : 2.6) * dt;
+      steered = turn ? .9 : steered - dt;
+      if (assist && steered <= 0) {             // face the goal with the ball, or the ball without it
+        const to = ball.owner === active ? { x: W, y: 200 } : ball;
+        const gap = Math.atan2(to.y - active.y, to.x - active.x) - yaw;
+        yaw += Math.atan2(Math.sin(gap), Math.cos(gap)) * Math.min(1, dt * 3);
+      }
       const run = (keys.ArrowUp || keys.w ? 1 : 0) - (keys.ArrowDown || keys.s ? 1 : 0) - stick.y;
       const side = (keys.d ? 1 : 0) - (keys.a ? 1 : 0);
       ix = Math.cos(yaw) * run - Math.sin(yaw) * side; iy = Math.sin(yaw) * run + Math.cos(yaw) * side;
@@ -585,6 +595,13 @@ function football(me, opp, done) {
     const il = Math.hypot(ix, iy);
     if (il > .15) face = { x: ix / il, y: iy / il };
     if (fps) face = { x: Math.cos(yaw), y: Math.sin(yaw) };
+    // Easy controls: with nothing pressed, your player goes for the ball and tackles.
+    if (assist && il <= .15 && active.stun <= 0 && active.i && (!ball.owner || ball.owner.s)) {
+      move(active, ball.x, ball.y, 130, dt);
+      if (ball.owner && Math.hypot(ball.owner.x - active.x, ball.owner.y - active.y) < 24 && Math.random() < dt * 2) { ball.owner.stun = .8; ball.owner = active; }
+    }
+    const label = ball.owner && !ball.owner.s ? "SHOOT (Space)" : "TACKLE (Space)", button = document.getElementById("shoot");
+    if (button.textContent !== label) button.textContent = label;
     players.forEach(p => {
       if (p.stun > 0) return;
       if (p === active) { if (il > .15) move(p, p.x + ix / il * 50, p.y + iy / il * 50, ball.owner === p ? 135 : 155, dt); return; }
@@ -606,7 +623,7 @@ function football(me, opp, done) {
       const o = ball.owner, fx = o === active && !o.s ? face.x : (o.s ? -1 : 1), fy = o === active && !o.s ? face.y : 0;
       ball.x = o.x + fx * 11; ball.y = o.y + fy * 11;
       const thief = players.find(p => p.s !== o.s && p.stun <= 0 && Math.hypot(p.x - o.x, p.y - o.y) < 17);
-      if (thief && o.i && Math.random() < dt * (thief.s ? lv(.7, 1.3, 2.2) : 2)) { o.stun = .7; ball.owner = thief; }
+      if (thief && o.i && Math.random() < dt * (thief.s ? lv(.7, 1.3, 2.2) * (assist && o === active ? .5 : 1) : 2)) { o.stun = .7; ball.owner = thief; }
     } else {
       ball.x += ball.vx * dt; ball.y += ball.vy * dt;
       const drag = Math.pow(.45, dt); ball.vx *= drag; ball.vy *= drag;
@@ -647,7 +664,8 @@ function football(me, opp, done) {
   const stride = players.map(() => ({ x: 0, y: 0, a: 0 }));
   const view = football3d(cv, players, kit);
   const fps = !!view && save.fps;
-  let yaw = 0;
+  let yaw = 0, steered = 0;
+  const assist = save.assist;
   if (fps) document.getElementById("help").textContent = "First person: W / S run, A / D sidestep, left and right arrows or mouse to turn (click the pitch to lock the mouse). Click or Space shoots, right click or K passes. On a phone, push the stick up to run and swipe the pitch to look.";
   function goalFrame(x, back) {
     ctx.strokeStyle = "#ffffff55"; ctx.lineWidth = 1;
@@ -812,14 +830,14 @@ function bowling({ team, opp, balls, wickets }, done) {
   const kinds = ["Yorker", "Good length", "Bouncer"];
   show(`<div class="score"><span>${opp} batting <span id="runs"></span></span><span id="left"></span></div>
   <canvas id="field" width="640" height="360"></canvas>
-  <p id="msg">Pick a delivery, then press Release when the marker is in the yellow zone. Mix them up: repeating one is easier to hit.</p>
+  <p id="msg">Pick a delivery, then tap the picture or press Release when the marker is in the yellow zone. Mix them up: repeating one is easier to hit.</p>
   <div class="row">${kinds.map((k, i) => `<button id="d${i}">${k} (${i + 1})</button>`).join("")}</div>
   <div class="row"><button class="primary" id="release">Release (Space)</button></div>
   <button id="quit">Quit match</button>`);
   on("quit", home);
   const cv = document.getElementById("field"), ctx = cv.getContext("2d"), msg = document.getElementById("msg");
   const stands = stadium(112);
-  const zone = lv(.09, .065, .045), period = lv(1800, 1400, 1100);
+  const zone = lv(.09, .065, .045) * (save.assist ? 1.4 : 1), period = lv(1800, 1400, 1100) * (save.assist ? 1.25 : 1);
   let runs = 0, out = 0, bowled = 0, kind = 1, lastKind = null, flight = null, raf, over = false, start = performance.now();
   const hud = () => {
     document.getElementById("runs").textContent = `${runs}/${out}`;
@@ -888,6 +906,7 @@ function bowling({ team, opp, balls, wickets }, done) {
   }
   kinds.forEach((_, i) => on("d" + i, () => pick(i)));
   button.onpointerdown = release;
+  cv.onpointerdown = release;
   const kd = e => {
     if (e.key === " ") { e.preventDefault(); if (!e.repeat) release(); }
     else if ("123".includes(e.key)) pick(+e.key - 1);
@@ -901,13 +920,13 @@ function bowling({ team, opp, balls, wickets }, done) {
 function cricket({ team, target, balls, wickets }, done) {
   show(`<div class="score"><span>${team} <span id="runs"></span></span><span id="need"></span></div>
   <canvas id="field" width="640" height="360"></canvas>
-  <p id="msg">Press Bowl, then pick your shot when the ball is inside the yellow zone.</p>
+  <p id="msg">Tap the picture (or press Bowl) to start. Tap again to hit when the ball is in the yellow zone.</p>
   <div class="row"><button class="primary" id="bowl">Bowl (Space)</button><button id="s0">Defend (1)</button><button id="s1">Drive (2)</button><button id="s2">Big hit (3)</button></div>
   <button id="quit">Quit match</button>`);
   on("quit", home);
   const cv = document.getElementById("field"), ctx = cv.getContext("2d"), msg = document.getElementById("msg");
   const SWEET = .82, ease = lv(1.35, 1, .75);
-  let runs = 0, out = 0, bowled = 0, ball = null, hit = null, raf, over = false, broke = false, speed = 0;
+  let runs = 0, out = 0, bowled = 0, ball = null, hit = null, raf, over = false, broke = false, speed = 0, next = 0;
   const stands = stadium(112);
   const hud = () => {
     document.getElementById("runs").textContent = `${runs}/${out}`;
@@ -915,6 +934,7 @@ function cricket({ team, target, balls, wickets }, done) {
   };
   function bowl() {
     if (ball || over) return;
+    clearTimeout(next);
     hit = null; broke = false; ball = { start: performance.now(), ms: rnd(900, 1500) * lv(1.2, 1, .85) };
     speed = Math.round(clamp(205 - ball.ms / 17, 112, 156));
     msg.textContent = "Here it comes…";
@@ -945,7 +965,7 @@ function cricket({ team, target, balls, wickets }, done) {
       btn.onclick = () => done(runs);
       msg.textContent = `${text} Innings over: ${runs}/${out}.`;
       msg.after(btn);
-    }
+    } else if (save.assist) next = setTimeout(bowl, 2000);
   }
   const progress = () => (performance.now() - ball.start) / ball.ms;
   const swing = s => { if (ball) settle(s, progress()); };
@@ -979,6 +999,9 @@ function cricket({ team, target, balls, wickets }, done) {
       batter(ctx, -62, .14, color(team), !!hit);
       const b = where(p); if (b) leather(ctx, ...b);
     }
+    if (save.assist && ball && Math.abs(p - SWEET) < .09 * ease) {
+      ctx.fillStyle = "#ffc93c"; ctx.font = "bold 40px system-ui"; ctx.textAlign = "center"; ctx.fillText("HIT NOW!", 320, 340); ctx.textAlign = "start";
+    }
     if (ball && p > 1.02) settle(null, p);
     if (speed) { ctx.fillStyle = "#000a"; ctx.fillRect(506, 118, 124, 26); ctx.fillStyle = "#fff"; ctx.font = "bold 15px system-ui"; ctx.fillText(speed + " km/h", 532, 136); }
     raf = requestAnimationFrame(draw);
@@ -990,7 +1013,8 @@ function cricket({ team, target, balls, wickets }, done) {
     else if ("123".includes(e.key) && !e.repeat) swing(+e.key - 1);
   };
   addEventListener("keydown", kd);
-  stop = () => { cancelAnimationFrame(raf); removeEventListener("keydown", kd); if (view) view.dispose(); };
+  cv.onpointerdown = () => { if (ball) swing(1); else bowl(); };      // tap the picture: bowl, then drive
+  stop = () => { clearTimeout(next); cancelAnimationFrame(raf); removeEventListener("keydown", kd); if (view) view.dispose(); };
   hud(); raf = requestAnimationFrame(draw);
 }
 home();
