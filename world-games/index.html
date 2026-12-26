@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Global Cup Arena</title>
+<meta name="claude:search" content="An arcade sports game with football and cricket. Play a world cup with a national team, chase the Golden Star best player award over a season, or play a quick penalty shootout or super over. Works with keyboard or touch.">
+<style>
+  :root{--bg:#0d1b2a;--card:#1b2b40;--line:#31476a;--text:#eef3fb;--mute:#9db0cc;--gold:#ffc93c;--green:#2e9e5b}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+  main{max-width:680px;margin:0 auto;padding:16px}
+  h1{color:var(--gold);margin:8px 0}h2{margin:8px 0}p{color:var(--mute);margin:6px 0}
+  button{font:inherit;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px;cursor:pointer;touch-action:manipulation}
+  button:hover{border-color:var(--gold)}button:disabled{opacity:.45;cursor:default}
+  .primary{background:var(--gold);color:#201800;border-color:var(--gold);font-weight:700}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0}
+  canvas{display:block;width:100%;height:auto;border-radius:12px;touch-action:none}
+  table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:4px 6px;border-bottom:1px solid var(--line);text-align:right}
+  td:first-child,th:first-child{text-align:left}tr.me{color:var(--gold);font-weight:700}
+  .score{display:flex;justify-content:space-between;font-weight:700;font-size:18px;margin:6px 0;gap:8px}
+  .pad{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:10px}
+  #stick{width:130px;height:130px;border-radius:50%;background:var(--card);border:2px solid var(--line);position:relative;touch-action:none;flex:none}
+  #knob{width:54px;height:54px;border-radius:50%;background:var(--gold);position:absolute;left:36px;top:36px;pointer-events:none}
+  .goal{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;border:6px solid #fff;border-bottom:0;border-radius:6px 6px 0 0;padding:6px;background:#17623a}
+  .goal button{height:74px;background:#ffffff14}
+  input{font:inherit;padding:11px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);max-width:100%}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+"use strict";
+const app = document.getElementById("app");
+const TEAMS = [
+  ["India","#1d6fe0"],["Australia","#e8b800"],["England","#d7263d"],["Brazil","#f2c200"],
+  ["Argentina","#62b6e8"],["France","#2546a8"],["Germany","#444444"],["Spain","#c8102e"],
+  ["Japan","#1b2f7a"],["South Africa","#007a4d"],["New Zealand","#111111"],["Pakistan","#0b6e3b"]
+];
+const color = n => TEAMS.find(t => t[0] === n)[1];
+const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = rnd(0, i); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+let save = { cup: null, career: null, cabinet: [] };
+try { save = Object.assign(save, JSON.parse(localStorage.getItem("gca-save") || "{}")); } catch (e) {}
+const persist = () => { try { localStorage.setItem("gca-save", JSON.stringify(save)); } catch (e) {} };
+
+let stop = null;               // stops the running match loop and its listeners
+function show(html) { if (stop) { stop(); stop = null; } app.innerHTML = html; window.scrollTo(0, 0); }
+function on(id, fn) { document.getElementById(id).onclick = fn; }
+function choose(title, items, fn, back = home) {
+  show(`<h2>${title}</h2><div class="grid">${items.map((t, i) => `<button id="c${i}">${t}</button>`).join("")}</div><button id="back">Back</button>`);
+  items.forEach((t, i) => on("c" + i, () => fn(t, i)));
+  on("back", back);
+}
+const teamNames = () => TEAMS.map(t => t[0]);
+
+function home() {
+  show(`<h1>🏆 Global Cup Arena</h1><p>Pick a mode.</p>
+  <div class="grid">
+    <button id="fwc">⚽ Football World Cup</button>
+    <button id="cwc">🏏 Cricket World Cup</button>
+    <button id="star">⭐ Golden Star career</button>
+    <button id="pen">🥅 Penalty Shootout</button>
+    <button id="sup">⚡ Super Over</button>
+    <button id="cab">🏆 Trophies (${save.cabinet.length})</button>
+  </div>
+  ${save.cup && !save.cup.done ? '<button id="resume" class="primary">Resume your World Cup</button>' : ""}`);
+  on("fwc", () => choose("Your football team", teamNames(), t => newCup("football", t)));
+  on("cwc", () => choose("Your cricket team", teamNames(), t => newCup("cricket", t)));
+  on("star", career);
+  on("cab", cabinet);
+  on("pen", () => choose("Your team", teamNames(), t => {
+    const o = shuffle(teamNames().filter(x => x !== t))[0];
+    shootout(t, o, (a, b) => result(a > b ? "You win!" : "You lose", `${t} ${a} – ${b} ${o}`, home));
+  }));
+  on("sup", () => choose("Your team", teamNames(), t => {
+    const target = rnd(8, 16);
+    cricket({ team: t, target, balls: 6, wickets: 2 }, runs =>
+      result(runs >= target ? "You win!" : runs === target - 1 ? "Tied!" : "You lose", `${t} made ${runs}, chasing ${target}.`, home));
+  }));
+  if (document.getElementById("resume")) on("resume", cupHub);
+}
+const award = (title, detail) => { save.cabinet.push({ title, detail }); persist(); };
+function cabinet() {
+  show(`<h2>🏆 Trophy cabinet</h2>${save.cabinet.length
+    ? save.cabinet.map(t => `<div class="card"><b>${t.title}</b><p>${t.detail}</p></div>`).join("")
+    : "<p>Empty for now. Win a World Cup, or finish a Golden Star season on top, to fill it.</p>"}<button id="back">Back</button>`);
+  on("back", home);
+}
+function result(title, text, next) {
+  show(`<h1>${title}</h1><p>${text}</p><button class="primary" id="ok">Continue</button>`);
+  on("ok", next);
+}
+
+/* ---------- World Cup ---------- */
+function newCup(sport, me) {
+  const teams = shuffle([me, ...shuffle(teamNames().filter(t => t !== me)).slice(0, 7)]);
+  const groups = [teams.slice(0, 4), teams.slice(4)];
+  const order = [[[0,1],[2,3]], [[0,2],[1,3]], [[0,3],[1,2]]];
+  const rounds = order.map(r => groups.flatMap(g => r.map(([i, j]) => ({ a: g[i], b: g[j] }))));
+  save.cup = { sport, me, groups, rounds, round: 0, stage: "Group", done: false, champion: null };
+  persist(); cupHub();
+}
+function standings(cup, group) {
+  const rows = group.map(t => ({ t, p: 0, w: 0, pts: 0, diff: 0, f: 0 }));
+  cup.rounds.slice(0, 3).flat().forEach(m => {
+    if (m.x === undefined) return;
+    [[m.a, m.x, m.y], [m.b, m.y, m.x]].forEach(([t, f, g]) => {
+      const r = rows.find(r => r.t === t); if (!r) return;
+      r.p++; r.f += f; r.diff += f - g;
+      if (f > g) { r.w++; r.pts += 3; } else if (f === g) r.pts += 1;
+    });
+  });
+  return rows.sort((a, b) => b.pts - a.pts || b.diff - a.diff || b.f - a.f || a.t.localeCompare(b.t));
+}
+function simulate(sport, m, knockout) {
+  const score = () => sport === "football" ? [0,0,1,1,1,2,2,3,4][rnd(0, 8)] : rnd(14, 34);
+  m.x = score(); m.y = score();
+  if (knockout && m.x === m.y) m.win = Math.random() < .5 ? m.a : m.b;
+}
+const winner = m => m.win || (m.x > m.y ? m.a : m.b);
+function cupHub() {
+  const c = save.cup, icon = c.sport === "football" ? "⚽" : "🏏";
+  const tables = c.groups.map((g, i) => `<div class="card"><b>Group ${"AB"[i]}</b><table><tr><th>Team</th><th>P</th><th>W</th><th>Diff</th><th>Pts</th></tr>
+    ${standings(c, g).map(r => `<tr class="${r.t === c.me ? "me" : ""}"><td>${r.t}</td><td>${r.p}</td><td>${r.w}</td><td>${r.diff}</td><td>${r.pts}</td></tr>`).join("")}</table></div>`).join("");
+  const past = c.rounds.slice(3).flat().filter(m => m.x !== undefined).map(m => `<p>${m.a} ${m.x} – ${m.y} ${m.b} (${winner(m)} won)</p>`).join("");
+  const mine = !c.done && c.rounds[c.round].find(m => m.a === c.me || m.b === c.me);
+  show(`<h2>${icon} ${c.stage === "Group" && !c.done ? "Group match " + (c.round + 1) : c.done ? "Tournament over" : c.stage}</h2>
+  ${c.done ? `<div class="card"><h2>${c.champion === c.me ? "🏆 You are world champions!" : "🏆 " + c.champion + " won the cup"}</h2></div>`
+    : `<div class="card"><b>${mine.a}</b> vs <b>${mine.b}</b><div class="row"><button class="primary" id="play">Play match</button></div></div>`}
+  ${past}${tables}<button id="back">Home</button>`);
+  on("back", home);
+  if (!c.done) on("play", () => playCupMatch(mine));
+}
+function playCupMatch(m) {
+  const c = save.cup, opp = m.a === c.me ? m.b : m.a, knockout = c.stage !== "Group";
+  const finish = (mine, theirs, tieWinner) => {
+    m.x = m.a === c.me ? mine : theirs; m.y = m.a === c.me ? theirs : mine;
+    if (tieWinner) m.win = tieWinner;
+    advance(); persist(); cupHub();
+  };
+  if (c.sport === "football") {
+    football(c.me, opp, (f, g) => {
+      if (knockout && f === g) shootout(c.me, opp, (p, q) => finish(f, g, p > q ? c.me : opp));
+      else finish(f, g);
+    });
+  } else {
+    const first = rnd(16, 28);
+    cricket({ team: c.me, target: first + 1, balls: 12, wickets: 3 }, runs => {
+      if (knockout && runs === first) {
+        const t = rnd(8, 14);
+        result("Tied!", `A super over decides it. Score ${t} to go through.`, () =>
+          cricket({ team: c.me, target: t, balls: 6, wickets: 2 }, r => finish(runs, first, r >= t ? c.me : opp)));
+      } else finish(runs, first);
+    });
+  }
+}
+function advance() {
+  const c = save.cup, round = c.rounds[c.round];
+  round.forEach(m => { if (m.x === undefined) simulate(c.sport, m, c.stage !== "Group"); });
+  const over = champion => {
+    c.done = true; c.champion = champion;
+    if (champion === c.me) award(c.sport === "football" ? "⚽🏆 Football World Cup" : "🏏🏆 Cricket World Cup", `Won with ${c.me}`);
+  };
+  if (c.stage === "Group" && c.round === 2) {
+    const [A, B] = c.groups.map(g => standings(c, g));
+    c.rounds.push([{ a: A[0].t, b: B[1].t }, { a: B[0].t, b: A[1].t }]);
+    c.stage = "Semi-final";
+  } else if (c.stage === "Semi-final") {
+    c.rounds.push([{ a: winner(round[0]), b: winner(round[1]) }]);
+    c.stage = "Final";
+  } else if (c.stage === "Final") return over(winner(round[0]));
+  c.round++;
+  // Knocked out: play the rest of the cup without you.
+  if (c.stage !== "Group" && !c.rounds[c.round].some(m => m.a === c.me || m.b === c.me)) advance();
+}
+
+/* ---------- Golden Star career ---------- */
+const RIVALS = ["Rafa Montoro", "Kenji Aravo", "Luc Ferrand", "Tomas Verhal", "Idris Kalumbe"];
+const SEASON = 6;
+function career() {
+  const k = save.career;
+  if (!k) {
+    show(`<h2>⭐ Golden Star career</h2><p>Play ${SEASON} matches. Goals and wins earn votes. Finish above your five rivals to be named best player.</p>
+    <div class="row"><input id="name" maxlength="18" placeholder="Your player name"></div>
+    <div class="row"><button class="primary" id="go">Choose your team</button><button id="back">Back</button></div>`);
+    on("back", home);
+    on("go", () => {
+      const name = document.getElementById("name").value.trim().replace(/[<>&"]/g, "") || "Rookie";
+      choose("Your team", teamNames(), t => { save.career = { name, team: t, season: 1, played: 0, pts: 0, goals: 0, seasonGoals: 0, rivals: RIVALS.map(() => 0), rivalGoals: RIVALS.map(() => 0) }; persist(); career(); }, career);
+    });
+    return;
+  }
+  const table = [{ n: k.name, p: k.pts, me: true }, ...RIVALS.map((n, i) => ({ n, p: k.rivals[i] }))].sort((a, b) => b.p - a.p || (b.me ? 1 : -1));
+  const over = k.played >= SEASON, won = over && table[0].me;
+  show(`<h2>⭐ ${k.name} · ${k.team}</h2><p>Season ${k.season} · match ${Math.min(k.played + 1, SEASON)} of ${SEASON} · ${k.goals} career goals · ${k.seasonGoals} this season (best rival: ${Math.max(...k.rivalGoals)})</p>
+  ${over ? `<div class="card"><h2>${won ? "⭐ You win the Golden Star!" : "The Golden Star goes to " + table[0].n}</h2></div>` : ""}
+  <div class="card"><table><tr><th>Player</th><th>Votes</th></tr>${table.map(r => `<tr class="${r.me ? "me" : ""}"><td>${r.n}</td><td>${r.p}</td></tr>`).join("")}</table></div>
+  <div class="row"><button class="primary" id="play">${over ? "Start next season" : "Play match"}</button><button id="back">Home</button><button id="retire">Retire player</button></div>`);
+  on("back", home);
+  on("retire", () => { show(`<h2>Retire ${k.name}?</h2><p>This erases the career.</p><div class="row"><button id="yes">Retire</button><button class="primary" id="no">Keep playing</button></div>`); on("yes", () => { save.career = null; persist(); home(); }); on("no", career); });
+  on("play", () => {
+    if (over) {
+      Object.assign(k, { season: k.season + 1, played: 0, pts: 0, seasonGoals: 0, rivals: RIVALS.map(() => 0), rivalGoals: RIVALS.map(() => 0) });
+      persist(); return career();
+    }
+    const opp = shuffle(teamNames().filter(t => t !== k.team))[0];
+    football(k.team, opp, (f, g) => {
+      const earned = f * 3 + (f > g ? 5 : f === g ? 2 : 0) + (g === 0 ? 2 : 0);
+      k.played++; k.goals += f; k.pts += earned;
+      k.seasonGoals += f;
+      k.rivals = k.rivals.map(v => v + rnd(1, 11));
+      k.rivalGoals = k.rivalGoals.map(v => v + [0,0,0,1,1,2][rnd(0, 5)]);
+      const won = [];
+      if (k.played === SEASON) {
+        const detail = `${k.name}, ${k.team}, season ${k.season}`;
+        if (k.pts >= Math.max(...k.rivals)) won.push("⭐ Golden Star (best player)");
+        if (k.seasonGoals > 0 && k.seasonGoals >= Math.max(...k.rivalGoals)) won.push("👟 Top Scorer");
+        won.forEach(t => award(t, `${detail}, ${k.seasonGoals} goals`));
+      }
+      persist();
+      result(`${earned} votes`, `${k.team} ${f} – ${g} ${opp}${won.length ? "<br><b>Trophy won: " + won.join(" and ") + "</b>" : ""}`, career);
+    });
+  });
+}
+
+/* ---------- Football match ---------- */
+function football(me, opp, done) {
+  show(`<div class="score"><span style="border-bottom:4px solid ${color(me)}">${me} <span id="s0">0</span></span><span id="clock"></span><span style="border-bottom:4px solid ${color(opp)}"><span id="s1">0</span> ${opp}</span></div>
+  <canvas id="pitch" width="640" height="400"></canvas>
+  <div class="pad"><div id="stick"><div id="knob"></div></div><div class="row"><button id="pass">Pass (K)</button><button class="primary" id="shoot">Shoot / Tackle (Space)</button></div></div>
+  <p>You attack to the right. Move with arrow keys, WASD or the stick. The player with the white ring is yours.</p><button id="quit">Quit match</button>`);
+  on("quit", home);
+  const cv = document.getElementById("pitch"), ctx = cv.getContext("2d");
+  const W = 640, H = 400, TOP = 140, BOT = 260;
+  const clash = color(me) === color(opp) || (color(me) === "#111111" && color(opp) === "#444444") || (color(opp) === "#111111" && color(me) === "#444444");
+  const kit = [color(me), clash ? "#ff7a00" : color(opp)];
+  const spots = [[30,200],[160,110],[160,290],[260,160],[300,250]];
+  const players = [0, 1].flatMap(s => spots.map(([x, y], i) => ({ s, i, hx: s ? W - x : x, hy: y, x: 0, y: 0, stun: 0 })));
+  const ball = { x: 0, y: 0, vx: 0, vy: 0, owner: null, free: 0 };
+  const score = [0, 0], keys = {}, stick = { x: 0, y: 0 };
+  let time = 90, pause = 1, last = null, raf, active = players[4], face = { x: 1, y: 0 };
+
+  function kickoff(side) {
+    players.forEach(p => { p.x = p.hx; p.y = p.hy; p.stun = 0; });
+    const p = players[side * 5 + 4]; p.x = W / 2 + (side ? 14 : -14); p.y = H / 2;
+    Object.assign(ball, { x: p.x, y: p.y, vx: 0, vy: 0, owner: p, free: 0 });
+    pause = 1;
+  }
+  function kick(p, tx, ty, speed) {
+    const d = Math.hypot(tx - p.x, ty - p.y) || 1;
+    Object.assign(ball, { owner: null, free: .25, vx: (tx - p.x) / d * speed, vy: (ty - p.y) / d * speed });
+    p.stun = .2;
+  }
+  function move(p, tx, ty, speed, dt) {
+    const dx = tx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy);
+    if (d < 2) return;
+    const step = Math.min(d, speed * dt);
+    p.x = clamp(p.x + dx / d * step, 10, W - 10); p.y = clamp(p.y + dy / d * step, 10, H - 10);
+  }
+  const mates = p => players.filter(q => q.s === p.s && q !== p && q.i);
+  const nearestFoe = p => Math.min(...players.filter(q => q.s !== p.s).map(q => Math.hypot(q.x - p.x, q.y - p.y)));
+  function pass(p) {
+    const fwd = p.s ? -1 : 1;
+    const best = mates(p).sort((a, b) => (nearestFoe(b) + b.x * fwd * .4) - (nearestFoe(a) + a.x * fwd * .4))[0];
+    kick(p, best.x, best.y, 330);
+    if (!p.s) active = best;
+  }
+  function action(isPass) {
+    if (pause > 0) return;
+    if (ball.owner && ball.owner.s === 0) {
+      if (isPass) pass(ball.owner);
+      else kick(ball.owner, W + 20, clamp(200 + face.y * 70 + rnd(-18, 18), TOP - 15, BOT + 15), 450);
+    } else if (ball.owner) {                       // tackle
+      if (Math.hypot(ball.owner.x - active.x, ball.owner.y - active.y) < 34 && Math.random() < .7) { ball.owner.stun = .8; ball.owner = active; }
+      else active.stun = .35;
+    }
+  }
+  function update(dt) {
+    if (pause > 0) { pause -= dt; return; }
+    time -= dt; ball.free -= dt;
+    players.forEach(p => p.stun -= dt);
+    const chasers = [0, 1].map(s => players.filter(p => p.s === s && p.i).sort((a, b) => Math.hypot(a.x - ball.x, a.y - ball.y) - Math.hypot(b.x - ball.x, b.y - ball.y))[0]);
+    active = ball.owner && !ball.owner.s ? ball.owner : chasers[0];
+    let ix = (keys.ArrowRight || keys.d ? 1 : 0) - (keys.ArrowLeft || keys.a ? 1 : 0) + stick.x;
+    let iy = (keys.ArrowDown || keys.s ? 1 : 0) - (keys.ArrowUp || keys.w ? 1 : 0) + stick.y;
+    const il = Math.hypot(ix, iy);
+    if (il > .15) face = { x: ix / il, y: iy / il };
+    players.forEach(p => {
+      if (p.stun > 0) return;
+      if (p === active) { if (il > .15) move(p, p.x + ix / il * 50, p.y + iy / il * 50, ball.owner === p ? 135 : 155, dt); return; }
+      const fwd = p.s ? -1 : 1, goalX = p.s ? 0 : W;
+      if (!p.i) {                                  // keeper
+        if (ball.owner === p) { pass(p); return; }
+        move(p, p.hx, clamp(ball.y, TOP + 8, BOT - 8), p.s ? 92 : 115, dt);
+      } else if (ball.owner === p) {               // computer with the ball
+        move(p, goalX, 200 + (p.y < 200 ? -30 : 30), p.s ? 112 : 130, dt);
+        if (Math.abs(goalX - p.x) < 190 && Math.random() < dt * 2.2) kick(p, goalX + fwd * 20, rnd(TOP - 10, BOT + 10), 420);
+        else if (nearestFoe(p) < 30 && Math.random() < dt * 2) pass(p);
+      } else if (p === chasers[p.s] && (!ball.owner || ball.owner.s !== p.s)) {
+        move(p, ball.x, ball.y, p.s ? 122 : 135, dt);
+      } else {
+        move(p, p.hx + (ball.x - W / 2) * .55, p.hy + (ball.y - H / 2) * .3, 105, dt);
+      }
+    });
+    if (ball.owner) {
+      const o = ball.owner, fx = o === active && !o.s ? face.x : (o.s ? -1 : 1), fy = o === active && !o.s ? face.y : 0;
+      ball.x = o.x + fx * 11; ball.y = o.y + fy * 11;
+      const thief = players.find(p => p.s !== o.s && p.stun <= 0 && Math.hypot(p.x - o.x, p.y - o.y) < 17);
+      if (thief && o.i && Math.random() < dt * (thief.s ? 1.3 : 2)) { o.stun = .7; ball.owner = thief; }
+    } else {
+      ball.x += ball.vx * dt; ball.y += ball.vy * dt;
+      const drag = Math.pow(.45, dt); ball.vx *= drag; ball.vy *= drag;
+      const taker = players.find(p => p.stun <= 0 && Math.hypot(p.x - ball.x, p.y - ball.y) < (p.i ? 14 : 17));
+      if (taker && (ball.free <= 0 || !taker.i)) ball.owner = taker;
+    }
+    const inMouth = ball.y > TOP && ball.y < BOT;
+    if (inMouth && (ball.x < 6 || ball.x > W - 6)) {
+      const side = ball.x > W / 2 ? 0 : 1;
+      score[side]++; document.getElementById("s" + side).textContent = score[side];
+      kickoff(1 - side);
+    } else {
+      if (ball.x < 6 || ball.x > W - 6) { ball.vx *= -.6; ball.x = clamp(ball.x, 6, W - 6); }
+      if (ball.y < 6 || ball.y > H - 6) { ball.vy *= -.6; ball.y = clamp(ball.y, 6, H - 6); }
+    }
+  }
+  function draw() {
+    for (let i = 0; i < 8; i++) { ctx.fillStyle = i % 2 ? "#2a9153" : "#2e9e5b"; ctx.fillRect(i * 80, 0, 80, H); }
+    ctx.strokeStyle = "#ffffffaa"; ctx.lineWidth = 2;
+    ctx.strokeRect(6, 6, W - 12, H - 12); ctx.strokeRect(6, 90, 90, 220); ctx.strokeRect(W - 96, 90, 90, 220);
+    ctx.beginPath(); ctx.moveTo(W / 2, 6); ctx.lineTo(W / 2, H - 6); ctx.moveTo(W / 2 + 50, H / 2); ctx.arc(W / 2, H / 2, 50, 0, 7); ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, TOP, 6, BOT - TOP); ctx.fillRect(W - 6, TOP, 6, BOT - TOP);
+    players.forEach(p => {
+      ctx.beginPath(); ctx.arc(p.x, p.y, 10, 0, 7); ctx.fillStyle = kit[p.s]; ctx.fill();
+      ctx.lineWidth = p === active ? 3 : 1; ctx.strokeStyle = p === active ? "#fff" : p.i ? "#0008" : "#ffc93c"; ctx.stroke();
+    });
+    ctx.beginPath(); ctx.arc(ball.x, ball.y, 6, 0, 7); ctx.fillStyle = "#fff"; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "#222"; ctx.stroke();
+    document.getElementById("clock").textContent = Math.max(0, Math.ceil(time)) + "s";
+  }
+  function frame(t) {
+    const dt = last === null ? 0 : Math.min(.05, (t - last) / 1000); last = t;
+    update(dt); draw();
+    if (time <= 0) { stop(); stop = null; return result("Full time", `${me} ${score[0]} – ${score[1]} ${opp}`, () => done(score[0], score[1])); }
+    raf = requestAnimationFrame(frame);
+  }
+  const kd = e => {
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if ([" ", "j", "k", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(k)) e.preventDefault();
+    if (!e.repeat && (k === " " || k === "j")) action(false);
+    if (!e.repeat && k === "k") action(true);
+    keys[k] = true;
+  };
+  const ku = e => { keys[e.key.length === 1 ? e.key.toLowerCase() : e.key] = false; };
+  addEventListener("keydown", kd); addEventListener("keyup", ku);
+  const pad = document.getElementById("stick"), knob = document.getElementById("knob");
+  const aim = e => {
+    const r = pad.getBoundingClientRect();
+    let x = (e.clientX - r.left - 65) / 45, y = (e.clientY - r.top - 65) / 45;
+    const d = Math.max(1, Math.hypot(x, y)); stick.x = x / d; stick.y = y / d;
+    knob.style.transform = `translate(${stick.x * 35}px,${stick.y * 35}px)`;
+  };
+  const release = () => { stick.x = stick.y = 0; knob.style.transform = ""; };
+  pad.onpointerdown = e => { pad.setPointerCapture(e.pointerId); aim(e); };
+  pad.onpointermove = e => { if (pad.hasPointerCapture(e.pointerId)) aim(e); };
+  pad.onpointerup = pad.onpointercancel = release;
+  document.getElementById("shoot").onpointerdown = () => action(false);
+  document.getElementById("pass").onpointerdown = () => action(true);
+  stop = () => { cancelAnimationFrame(raf); removeEventListener("keydown", kd); removeEventListener("keyup", ku); };
+  kickoff(0); raf = requestAnimationFrame(frame);
+}
+
+/* ---------- Penalty shootout ---------- */
+function shootout(me, opp, done) {
+  const marks = [[], []];
+  let turn = 0;
+  const spots = ["Top left", "Top middle", "Top right", "Low left", "Low middle", "Low right"];
+  function kickScreen(msg) {
+    const shooting = turn % 2 === 0;
+    const total = i => marks[i].filter(Boolean).length;
+    show(`<h2>🥅 Penalties</h2><div class="card">${[me, opp].map((t, i) => `<div>${t}: ${marks[i].map(x => x ? "⚽" : "❌").join("")} <b>${total(i)}</b></div>`).join("")}</div>
+    <p>${msg}</p><h2>${shooting ? "Where do you shoot?" : "Where do you dive?"}</h2>
+    <div class="goal">${spots.map((s, i) => `<button id="z${i}">${s}</button>`).join("")}</div><div class="row"><button id="quit">Quit</button></div>`);
+    on("quit", home);
+    spots.forEach((s, i) => on("z" + i, () => {
+      const other = rnd(0, 5);
+      // Saved on an exact guess, or often when only the side is right.
+      const saved = other === i || (other % 3 === i % 3 && Math.random() < .5);
+      const missed = !saved && i < 3 && Math.random() < .12;
+      const scored = !saved && !missed;
+      marks[turn % 2].push(scored); turn++;
+      const text = shooting ? (scored ? "Goal!" : saved ? "Saved by their keeper." : "Over the bar.") : (scored ? "They score." : saved ? "You saved it!" : "They put it over.");
+      const [a, b] = [total(0), total(1)], n = [marks[0].length, marks[1].length];
+      const left = i => Math.max(0, 5 - n[i]);
+      const decided = n[0] >= 5 && n[1] >= 5 ? n[0] === n[1] && a !== b : a > b + left(1) || b > a + left(0);
+      if (decided) result(a > b ? "Shootout won" : "Shootout lost", `${me} ${a} – ${b} ${opp}`, () => done(a, b));
+      else kickScreen(text);
+    }));
+  }
+  kickScreen("Best of five.");
+}
+
+/* ---------- Cricket batting ---------- */
+function cricket({ team, target, balls, wickets }, done) {
+  show(`<div class="score"><span>${team} <span id="runs"></span></span><span id="need"></span></div>
+  <canvas id="field" width="640" height="300"></canvas>
+  <p id="msg">Press Bowl, then pick your shot when the ball is inside the yellow zone.</p>
+  <div class="row"><button class="primary" id="bowl">Bowl (Space)</button><button id="s0">Defend (1)</button><button id="s1">Drive (2)</button><button id="s2">Big hit (3)</button></div>
+  <button id="quit">Quit match</button>`);
+  on("quit", home);
+  const cv = document.getElementById("field"), ctx = cv.getContext("2d"), msg = document.getElementById("msg");
+  const SWEET = .82;
+  let runs = 0, out = 0, bowled = 0, ball = null, hit = null, raf, over = false;
+  const hud = () => {
+    document.getElementById("runs").textContent = `${runs}/${out}`;
+    document.getElementById("need").textContent = `Need ${Math.max(0, target - runs)} from ${balls - bowled} balls`;
+  };
+  function bowl() {
+    if (ball || over) return;
+    hit = null; ball = { start: performance.now(), ms: rnd(900, 1500) };
+    msg.textContent = "Here it comes…";
+    document.getElementById("bowl").disabled = true;
+  }
+  function settle(shot, p) {
+    ball = null; bowled++;
+    const err = shot === null ? 1 : Math.abs(p - SWEET), r = Math.random();
+    let got = 0, wicket = false, text;
+    if (shot === null) { wicket = r < .45; text = wicket ? "Bowled! You did not play a shot." : "Left alone."; }
+    else if (err < .05) { got = [1, 4, 6][shot]; text = "Perfect timing!"; }
+    else if (err < .12) { got = [1, 2, r < .6 ? 4 : 2][shot]; wicket = shot === 2 && r > .9; text = "Well played."; }
+    else if (err < .2) { got = [0, 1, 1][shot]; wicket = r < [.05, .18, .4][shot]; text = "Mistimed."; }
+    else { wicket = r < [.3, .55, .7][shot]; text = "Missed it."; }
+    if (wicket) { got = 0; out++; if (shot !== null) text += " OUT!"; } else runs += got;
+    if (shot !== null && !wicket) text += got ? ` ${got} run${got > 1 ? "s" : ""}.` : " No run.";
+    if (shot !== null && err < .2) hit = { start: performance.now(), dist: got };
+    msg.textContent = text; hud();
+    document.getElementById("bowl").disabled = false;
+    if (runs >= target || out >= wickets || bowled >= balls) {
+      over = true;
+      document.getElementById("bowl").disabled = true;
+      const btn = document.createElement("button");
+      btn.className = "primary"; btn.id = "next"; btn.textContent = "Continue";
+      btn.onclick = () => done(runs);
+      msg.textContent = `${text} Innings over: ${runs}/${out}.`;
+      msg.after(btn);
+    }
+  }
+  const progress = () => (performance.now() - ball.start) / ball.ms;
+  const swing = s => { if (ball) settle(s, progress()); };
+  function draw() {
+    ctx.fillStyle = "#2e9e5b"; ctx.fillRect(0, 0, 640, 300);
+    ctx.fillStyle = "#d9bd83"; ctx.fillRect(40, 130, 560, 90);
+    ctx.fillStyle = "#ffc93c88"; ctx.fillRect(60 + 500 * (SWEET - .06), 130, 500 * .12, 90);
+    ctx.fillStyle = "#fff"; for (let i = 0; i < 3; i++) { ctx.fillRect(580 + i * 7, 150, 4, 50); ctx.fillRect(48 + i * 7, 150, 4, 50); }
+    ctx.fillStyle = color(team); ctx.fillRect(535, 125, 16, 55); ctx.beginPath(); ctx.arc(543, 114, 11, 0, 7); ctx.fill();
+    ctx.strokeStyle = "#8a5a2b"; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(536, 155); ctx.lineTo(hit ? 500 : 530, hit ? 135 : 205); ctx.stroke();
+    let b = null;
+    if (ball) {
+      const p = progress();
+      b = [60 + 500 * p, 175 - Math.abs(Math.sin(Math.min(p, 1) * Math.PI * 1.35)) * 55];
+      if (p > 1.02) settle(null, p);
+    } else if (hit) {
+      const t = Math.min(1, (performance.now() - hit.start) / 900), reach = 60 + hit.dist * 90;
+      b = [520 - reach * t, 165 - Math.sin(t * Math.PI) * hit.dist * 22 - t * 40];
+    }
+    if (b) { ctx.beginPath(); ctx.arc(b[0], b[1], 8, 0, 7); ctx.fillStyle = "#c22"; ctx.fill(); }
+    raf = requestAnimationFrame(draw);
+  }
+  on("bowl", bowl);
+  [0, 1, 2].forEach(i => { document.getElementById("s" + i).onpointerdown = () => swing(i); });
+  const kd = e => {
+    if (e.key === " ") { e.preventDefault(); if (!e.repeat) bowl(); }
+    else if ("123".includes(e.key) && !e.repeat) swing(+e.key - 1);
+  };
+  addEventListener("keydown", kd);
+  stop = () => { cancelAnimationFrame(raf); removeEventListener("keydown", kd); };
+  hud(); raf = requestAnimationFrame(draw);
+}
+home();
+</script>
+</body>
+</html>
