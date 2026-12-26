@@ -45,7 +45,7 @@ const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = rnd(0, i); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
-let save = { cup: null, career: null, cabinet: [], level: 1 };
+let save = { cup: null, career: null, cabinet: [], level: 1, fps: true };
 try { save = Object.assign(save, JSON.parse(localStorage.getItem("gca-save") || "{}")); } catch (e) {}
 const lv = (easy, normal, hard) => [easy, normal, hard][save.level];
 const persist = () => { try { localStorage.setItem("gca-save", JSON.stringify(save)); } catch (e) {} };
@@ -63,7 +63,7 @@ const teamNames = () => TEAMS.map(t => t[0]);
 function home() {
   show(`<h1>🏆 Global Cup Arena</h1><p>Pick a mode.</p>
   <div class="row">Difficulty: ${["Easy", "Normal", "Hard"].map((n, i) => `<button id="l${i}" class="${save.level === i ? "primary" : ""}" aria-pressed="${save.level === i}">${n}</button>`).join("")}</div>
-  <div class="row"><button id="snd">${save.mute ? "🔇 Sound off" : "🔊 Sound on"}</button></div>
+  <div class="row"><button id="snd">${save.mute ? "🔇 Sound off" : "🔊 Sound on"}</button><button id="cam">🎥 ${save.fps ? "First-person view" : "TV view"}</button></div>
   <div class="grid">
     <button id="fwc">⚽ Football World Cup</button>
     <button id="cwc">🏏 Cricket World Cup</button>
@@ -77,6 +77,7 @@ function home() {
   on("cwc", () => choose("Your cricket team", teamNames(), t => newCup("cricket", t)));
   on("star", career);
   on("cab", cabinet);
+  on("cam", () => { save.fps = !save.fps; persist(); home(); });
   on("snd", () => { save.mute = !save.mute; persist(); home(); });
   [0, 1, 2].forEach(i => on("l" + i, () => { save.level = i; persist(); home(); }));
   on("pen", () => choose("Your team", teamNames(), t => {
@@ -261,26 +262,39 @@ function football3d(cv, players, kit) {
   const sphere = new THREE.Group(); scene.add(sphere);
   mesh(sphere, new THREE.IcosahedronGeometry(.55, 1), paint("#ffffff", { flatShading: true }));
   mesh(sphere, new THREE.IcosahedronGeometry(.57, 0), new THREE.MeshBasicMaterial({ color: "#222", wireframe: true }));
-  let camX = 0;
-  return { dispose: view.dispose, render(ball, active) {
+  let camX = 0, eye = null;
+  return { dispose: view.dispose, render(ball, active, yaw) {
+    const fps = yaw !== null;
     players.forEach((p, i) => {
       const o = men[i], dx = p.x - o.x, dy = p.y - o.y, moved = Math.hypot(dx, dy);
       if (moved > .2 && moved < 20) { o.a += moved * .22; o.m.rotation.y = Math.atan2(dx, dy); pose(o.m, o.a); } else pose(o.m, 0);
       o.x = p.x; o.y = p.y; o.m.position.set((p.x - 320) / 10, 0, (p.y - 200) / 10);
     });
     ring.position.set((active.x - 320) / 10, .06, (active.y - 200) / 10);
+    ring.visible = !fps;
+    men.forEach((o, i) => { o.m.visible = !fps || players[i] !== active; });
     const speed = ball.owner ? 0 : Math.hypot(ball.vx, ball.vy);
     sphere.position.set((ball.x - 320) / 10, .55 + Math.min(2.2, speed / 200) * Math.abs(Math.sin(performance.now() / 150)), (ball.y - 200) / 10);
     sphere.rotation.z -= speed / 4000; sphere.rotation.x += speed / 6000;
-    camX += (clamp(sphere.position.x * .75, -15, 15) - camX) * .08;
-    camera.position.set(camX, 24, 37); camera.lookAt(camX, 0, 0);
+    if (fps) {
+      // Just behind your player's head, gliding when control moves to another player.
+      const x = (active.x - 320) / 10, z = (active.y - 200) / 10;
+      if (!eye) eye = { x, z };
+      eye.x += (x - eye.x) * .25; eye.z += (z - eye.z) * .25;
+      const fx = Math.cos(yaw), fz = Math.sin(yaw);
+      if (camera.fov !== 70) { camera.fov = 70; camera.updateProjectionMatrix(); }
+      camera.position.set(eye.x - fx * 2.6, 4.2, eye.z - fz * 2.6); camera.lookAt(eye.x + fx * 6, 0, eye.z + fz * 6);
+    } else {
+      camX += (clamp(sphere.position.x * .75, -15, 15) - camX) * .08;
+      camera.position.set(camX, 24, 37); camera.lookAt(camX, 0, 0);
+    }
     view.render();
   } };
 }
 
 // Cricket uses the same numbers as the 2D view: x across, z from 0 (near) to 1 (far), height.
 const spot = (x, z, height = 0) => [x / 60, height / 60, -z * 22];
-function cricket3d(cv, batShirt, bowlShirt) {
+function cricket3d(cv, batShirt, bowlShirt, first) {
   const view = stage3d(cv); if (!view) return null;
   const { scene, camera } = view;
   camera.position.set(.5, 3.6, 4.5); camera.lookAt(0, .6, -11);
@@ -310,6 +324,16 @@ function cricket3d(cv, batShirt, bowlShirt) {
   mesh(red, ball3(.14), paint("#c0141c")); mesh(red, new THREE.TorusGeometry(.142, .012, 6, 24), paint("#ffffff"));
   const shade = mesh(scene, new THREE.CircleGeometry(.16, 12), new THREE.MeshBasicMaterial({ color: "#000", transparent: true, opacity: .4 }), 0, .06, 0);
   shade.rotation.x = -Math.PI / 2;
+  // First person: you are the batter or the bowler, so your own body is not drawn.
+  const hands = new THREE.Group();
+  if (first && save.fps) {
+    camera.fov = 62; camera.updateProjectionMatrix(); scene.add(camera); camera.add(hands);
+    if (first === "bat") {
+      batting.visible = false; hands.position.set(-.45, -.55, -1.3);
+      mesh(hands, tube(.04, .04, .3), paint("#222222"), 0, .12, 0); mesh(hands, box(.15, .7, .06), paint("#e0b877"), 0, -.35, 0);
+      mesh(hands, ball3(.09), paint("#f4f4f4"), 0, .12, 0);
+    } else bowler.visible = false;
+  }
   // state: ball [x, z, height] or null; bowlerAt [x, z]; run (stride); swung; broken "near"/"far"; zone [zNear, zFar]
   return { dispose: view.dispose, render(state) {
     red.visible = shade.visible = !!state.ball;
@@ -324,6 +348,15 @@ function cricket3d(cv, batShirt, bowlShirt) {
     [[near, "near"], [far, "far"]].forEach(([set, name]) => set.forEach((g, i) => {
       const down = state.broken === name; g.rotation.z = down ? (1 - i) * .7 : 0; g.rotation.x = down && i === 1 ? -1 : 0;
     }));
+    if (first && save.fps) {
+      if (first === "bat") {
+        camera.position.set(...spot(-22, .05, 150)); camera.lookAt(...spot(0, .36));
+        hands.rotation.set(state.swung ? -1.5 : 0, 0, state.swung ? -1.3 : .35);
+      } else {
+        const step = state.run ? .012 : 0;
+        camera.position.set(...spot(-25, step, 150 + Math.sin(state.run || 0) * 6)); camera.lookAt(...spot(0, .5));
+      }
+    }
     zone.visible = !!state.zone;
     if (state.zone) { zone.position.z = -(state.zone[0] + state.zone[1]) * 11; zone.scale.y = (state.zone[1] - state.zone[0]) * 22; }
     view.render();
@@ -466,7 +499,7 @@ function football(me, opp, done) {
   show(`<div class="score"><span style="border-bottom:4px solid ${color(me)}">${me} <span id="s0">0</span></span><span id="clock"></span><span style="border-bottom:4px solid ${color(opp)}"><span id="s1">0</span> ${opp}</span></div>
   <canvas id="pitch" width="640" height="430"></canvas>
   <div class="pad"><div id="stick"><div id="knob"></div></div><div class="row"><button id="pass">Pass (K)</button><button class="primary" id="shoot">Shoot / Tackle (Space)</button></div></div>
-  <p>You attack to the right. Move with arrow keys, WASD or the stick. The player with the white ring is yours.</p><button id="quit">Quit match</button>`);
+  <p id="help">You attack to the right. Move with arrow keys, WASD or the stick. The player with the white ring is yours.</p><button id="quit">Quit match</button>`);
   on("quit", home);
   const cv = document.getElementById("pitch"), ctx = cv.getContext("2d");
   const W = 640, H = 400, TOP = 140, BOT = 260;
@@ -503,9 +536,13 @@ function football(me, opp, done) {
   }
   const mates = p => players.filter(q => q.s === p.s && q !== p && q.i);
   const nearestFoe = p => Math.min(...players.filter(q => q.s !== p.s).map(q => Math.hypot(q.x - p.x, q.y - p.y)));
+  // How far off your line of sight something is, 0 to pi.
+  const off = (from, to) => Math.abs(Math.atan2(Math.sin(Math.atan2(to.y - from.y, to.x - from.x) - yaw), Math.cos(Math.atan2(to.y - from.y, to.x - from.x) - yaw)));
   function pass(p) {
     const fwd = p.s ? -1 : 1;
-    const best = mates(p).sort((a, b) => (nearestFoe(b) + b.x * fwd * .4) - (nearestFoe(a) + a.x * fwd * .4))[0];
+    const best = fps && !p.s && p === active
+      ? mates(p).sort((a, b) => off(p, a) - off(p, b))[0]     // pass to who you are looking at
+      : mates(p).sort((a, b) => (nearestFoe(b) + b.x * fwd * .4) - (nearestFoe(a) + a.x * fwd * .4))[0];
     kick(p, best.x, best.y, 330);
     if (!p.s) active = best;
   }
@@ -513,7 +550,12 @@ function football(me, opp, done) {
     if (pause > 0) return;
     if (ball.owner && ball.owner.s === 0) {
       if (isPass) pass(ball.owner);
-      else kick(ball.owner, W + 20, clamp(200 + face.y * 70 + rnd(-18, 18), TOP - 15, BOT + 15), 450);
+      else if (fps) {
+        // Shoots where you look, nudged into the goal if you are close to on target.
+        const p = ball.owner, ahead = Math.cos(yaw) > .15, hitY = ahead ? p.y + Math.tan(yaw) * (W - p.x) : 0;
+        if (ahead && hitY > TOP - 60 && hitY < BOT + 60) kick(p, W + 20, clamp(hitY, TOP + 6, BOT - 6) + rnd(-14, 14), 450);
+        else kick(p, p.x + Math.cos(yaw) * 300, p.y + Math.sin(yaw) * 300, 420);
+      } else kick(ball.owner, W + 20, clamp(200 + face.y * 70 + rnd(-18, 18), TOP - 15, BOT + 15), 450);
     } else if (ball.owner) {                       // tackle
       if (Math.hypot(ball.owner.x - active.x, ball.owner.y - active.y) < 34 && Math.random() < lv(.85, .7, .55)) { ball.owner.stun = .8; ball.owner = active; }
       else active.stun = .35;
@@ -526,11 +568,23 @@ function football(me, opp, done) {
     if (ball.owner) touched = ball.owner.s;
     players.forEach(p => p.stun -= dt);
     const chasers = [0, 1].map(s => players.filter(p => p.s === s && p.i).sort((a, b) => Math.hypot(a.x - ball.x, a.y - ball.y) - Math.hypot(b.x - ball.x, b.y - ball.y))[0]);
-    active = ball.owner && !ball.owner.s ? ball.owner : chasers[0];
+    const before = active;
+    if (ball.owner && !ball.owner.s) active = ball.owner;
+    // In first person, only jump to another player when yours is well out of the play.
+    else if (!fps || !active.i || Math.hypot(active.x - ball.x, active.y - ball.y) > Math.hypot(chasers[0].x - ball.x, chasers[0].y - ball.y) + 130) active = chasers[0];
+    if (fps && active !== before) yaw = ball.owner === active ? Math.atan2(200 - active.y, W - active.x) : Math.atan2(ball.y - active.y, ball.x - active.x);
     let ix = (keys.ArrowRight || keys.d ? 1 : 0) - (keys.ArrowLeft || keys.a ? 1 : 0) + stick.x;
     let iy = (keys.ArrowDown || keys.s ? 1 : 0) - (keys.ArrowUp || keys.w ? 1 : 0) + stick.y;
+    if (fps) {
+      // Turn with arrows or the stick; run and sidestep relative to where you look.
+      yaw += ((keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0) + stick.x) * 2.6 * dt;
+      const run = (keys.ArrowUp || keys.w ? 1 : 0) - (keys.ArrowDown || keys.s ? 1 : 0) - stick.y;
+      const side = (keys.d ? 1 : 0) - (keys.a ? 1 : 0);
+      ix = Math.cos(yaw) * run - Math.sin(yaw) * side; iy = Math.sin(yaw) * run + Math.cos(yaw) * side;
+    }
     const il = Math.hypot(ix, iy);
     if (il > .15) face = { x: ix / il, y: iy / il };
+    if (fps) face = { x: Math.cos(yaw), y: Math.sin(yaw) };
     players.forEach(p => {
       if (p.stun > 0) return;
       if (p === active) { if (il > .15) move(p, p.x + ix / il * 50, p.y + iy / il * 50, ball.owner === p ? 135 : 155, dt); return; }
@@ -592,6 +646,9 @@ function football(me, opp, done) {
   const path = (points, close) => { ctx.beginPath(); points.forEach((q, i) => { const [X, Y] = P(q[0], q[1], q[2]); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }); if (close) ctx.closePath(); };
   const stride = players.map(() => ({ x: 0, y: 0, a: 0 }));
   const view = football3d(cv, players, kit);
+  const fps = !!view && save.fps;
+  let yaw = 0;
+  if (fps) document.getElementById("help").textContent = "First person: W / S run, A / D sidestep, left and right arrows or mouse to turn (click the pitch to lock the mouse). Click or Space shoots, right click or K passes. On a phone, push the stick up to run and swipe the pitch to look.";
   function goalFrame(x, back) {
     ctx.strokeStyle = "#ffffff55"; ctx.lineWidth = 1;
     for (let y = TOP; y <= BOT; y += 15) { path([[x, y, 44], [back, y, 30], [back, y, 0]]); ctx.stroke(); }
@@ -623,13 +680,25 @@ function football(me, opp, done) {
     things.sort((a, b) => a.y - b.y).forEach(t => t.draw());
   }
   function draw() {
-    if (view) { ctx.clearRect(0, 0, 640, 430); view.render(ball, active); }
+    if (view) { ctx.clearRect(0, 0, 640, 430); view.render(ball, active, fps ? yaw : null); }
     else draw2d();
+    if (fps) radar();
     if (bannerFor > 0) {
       ctx.fillStyle = "#000a"; ctx.fillRect(0, 222, 640, 56);
       ctx.fillStyle = "#ffc93c"; ctx.font = "bold 34px system-ui"; ctx.textAlign = "center"; ctx.fillText(banner, 320, 262); ctx.textAlign = "start";
     }
     document.getElementById("clock").textContent = Math.min(90, Math.floor(90 - Math.max(0, time))) + "'";
+  }
+  // A map of the whole pitch, and a mark showing where you are aiming.
+  function radar() {
+    const x = 468, y = 318, k = .26;
+    ctx.fillStyle = "#000a"; ctx.fillRect(x - 3, y - 3, W * k + 6, H * k + 6);
+    ctx.strokeStyle = "#fff8"; ctx.lineWidth = 1; ctx.strokeRect(x, y, W * k, H * k); ctx.strokeRect(x + W * k / 2, y, 0, H * k);
+    const dot = (p, c, r) => { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x + p.x * k, y + p.y * k, r, 0, 7); ctx.fill(); };
+    players.forEach(p => dot(p, kit[p.s], 3.5)); dot(ball, "#fff", 2.5);
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x + active.x * k, y + active.y * k, 6, 0, 7);
+    ctx.moveTo(x + active.x * k, y + active.y * k); ctx.lineTo(x + active.x * k + Math.cos(yaw) * 18, y + active.y * k + Math.sin(yaw) * 18); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(310, 215); ctx.lineTo(330, 215); ctx.moveTo(320, 205); ctx.lineTo(320, 225); ctx.stroke();
   }
   function frame(t) {
     const dt = last === null ? 0 : Math.min(.05, (t - last) / 1000); last = t;
@@ -646,6 +715,20 @@ function football(me, opp, done) {
   };
   const ku = e => { keys[e.key.length === 1 ? e.key.toLowerCase() : e.key] = false; };
   addEventListener("keydown", kd); addEventListener("keyup", ku);
+  let dragX = null;
+  const locked = () => document.pointerLockElement === cv;
+  const look = e => { if (locked()) yaw += e.movementX * .004; };
+  if (fps) {
+    document.addEventListener("mousemove", look);
+    cv.oncontextmenu = e => e.preventDefault();
+    cv.onpointerdown = e => {
+      if (locked()) return action(e.button === 2);
+      if (e.pointerType === "mouse") { try { const r = cv.requestPointerLock(); if (r) r.catch(() => {}); } catch (err) {} }
+      dragX = e.clientX; cv.setPointerCapture(e.pointerId);
+    };
+    cv.onpointermove = e => { if (dragX !== null && !locked()) { yaw += (e.clientX - dragX) * .008; dragX = e.clientX; } };
+    cv.onpointerup = cv.onpointercancel = () => { dragX = null; };
+  }
   const pad = document.getElementById("stick"), knob = document.getElementById("knob");
   const aim = e => {
     const r = pad.getBoundingClientRect();
@@ -659,7 +742,7 @@ function football(me, opp, done) {
   pad.onpointerup = pad.onpointercancel = release;
   document.getElementById("shoot").onpointerdown = () => action(false);
   document.getElementById("pass").onpointerdown = () => action(true);
-  stop = () => { cancelAnimationFrame(raf); removeEventListener("keydown", kd); removeEventListener("keyup", ku); if (view) view.dispose(); };
+  stop = () => { cancelAnimationFrame(raf); removeEventListener("keydown", kd); removeEventListener("keyup", ku); document.removeEventListener("mousemove", look); if (locked()) document.exitPointerLock(); if (view) view.dispose(); };
   kickoff(0); raf = requestAnimationFrame(frame);
 }
 
@@ -777,7 +860,7 @@ function bowling({ team, opp, balls, wickets }, done) {
       msg.after(btn);
     }
   }
-  const view = cricket3d(cv, color(opp), color(team));
+  const view = cricket3d(cv, color(opp), color(team), "bowl");
   function draw() {
     if (view) ctx.clearRect(0, 0, 640, 360); else ground(ctx, stands);
     const t = flight ? (performance.now() - flight.start) / 800 : -1;
@@ -868,7 +951,7 @@ function cricket({ team, target, balls, wickets }, done) {
   const swing = s => { if (ball) settle(s, progress()); };
   // The ball reaches the bat (z = .14) exactly when the timing is perfect.
   const zAt = p => Math.max(-.05, .95 - (p / SWEET) * .81);
-  const view = cricket3d(cv, color(team), "#8e44ad");
+  const view = cricket3d(cv, color(team), "#8e44ad", "bat");
   // Where the ball is now, as [x, z, height].
   function where(p) {
     if (ball) {
