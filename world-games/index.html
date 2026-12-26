@@ -62,6 +62,7 @@ const teamNames = () => TEAMS.map(t => t[0]);
 function home() {
   show(`<h1>🏆 Global Cup Arena</h1><p>Pick a mode.</p>
   <div class="row">Difficulty: ${["Easy", "Normal", "Hard"].map((n, i) => `<button id="l${i}" class="${save.level === i ? "primary" : ""}" aria-pressed="${save.level === i}">${n}</button>`).join("")}</div>
+  <div class="row"><button id="snd">${save.mute ? "🔇 Sound off" : "🔊 Sound on"}</button></div>
   <div class="grid">
     <button id="fwc">⚽ Football World Cup</button>
     <button id="cwc">🏏 Cricket World Cup</button>
@@ -75,6 +76,7 @@ function home() {
   on("cwc", () => choose("Your cricket team", teamNames(), t => newCup("cricket", t)));
   on("star", career);
   on("cab", cabinet);
+  on("snd", () => { save.mute = !save.mute; persist(); home(); });
   [0, 1, 2].forEach(i => on("l" + i, () => { save.level = i; persist(); home(); }));
   on("pen", () => choose("Your team", teamNames(), t => {
     const o = shuffle(teamNames().filter(x => x !== t))[0];
@@ -97,6 +99,58 @@ function cabinet() {
 function result(title, text, next) {
   show(`<h1>${title}</h1><p>${text}</p><button class="primary" id="ok">Continue</button>`);
   on("ok", next);
+}
+
+/* ---------- Sound (made in the browser, no files) ---------- */
+let audio = null;
+function noise(seconds, freq, volume) {
+  if (save.mute) return;
+  try {
+    audio = audio || new AudioContext(); audio.resume();
+    const n = Math.floor(audio.sampleRate * seconds), buf = audio.createBuffer(1, n, audio.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.sin(Math.PI * i / n);
+    const src = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
+    src.buffer = buf; f.type = "bandpass"; f.frequency.value = freq; f.Q.value = .8; g.gain.value = volume;
+    src.connect(f); f.connect(g); g.connect(audio.destination); src.start();
+  } catch (e) {}
+}
+const sfx = { kick: () => noise(.09, 220, 1.4), bat: () => noise(.07, 1400, 1.6), cheer: () => noise(2.2, 900, .9), groan: () => noise(1.1, 380, .7), whistle: () => noise(.45, 2900, .8) };
+
+/* ---------- Stadium and players ---------- */
+function stadium(height) {
+  const c = document.createElement("canvas"); c.width = 640; c.height = height;
+  const x = c.getContext("2d");
+  const sky = x.createLinearGradient(0, 0, 0, height); sky.addColorStop(0, "#0a1530"); sky.addColorStop(1, "#27406b");
+  x.fillStyle = sky; x.fillRect(0, 0, 640, height);
+  const top = height * .28, faces = ["#f2d3b1", "#c99670", "#8d5a3b", "#e8e8e8", "#d7263d", "#1d6fe0", "#ffc93c"];
+  x.fillStyle = "#1a2236"; x.fillRect(0, top, 640, height - top);
+  for (let y = top + 5; y < height - 12; y += 7) for (let i = 3; i < 640; i += 7) {
+    x.fillStyle = faces[rnd(0, 6)]; x.fillRect(i + rnd(-1, 1), y + rnd(-1, 1), 3, 4);
+  }
+  [60, 580].forEach(f => {
+    x.fillStyle = "#cfd8e8"; x.fillRect(f - 1, 8, 2, top); x.fillRect(f - 16, 4, 32, 10);
+    const glow = x.createRadialGradient(f, 9, 2, f, 9, 60); glow.addColorStop(0, "#ffffffcc"); glow.addColorStop(1, "#ffffff00");
+    x.fillStyle = glow; x.fillRect(f - 60, 0, 120, 70);
+  });
+  x.fillStyle = "#0d1b2a"; x.fillRect(0, height - 12, 640, 12);
+  x.fillStyle = "#ffc93c"; x.font = "bold 9px system-ui";
+  for (let i = 10; i < 640; i += 130) x.fillText("GLOBAL CUP ARENA", i, height - 3);
+  return c;
+}
+// A player standing at (x, y). "stride" swings the legs, "scale" sets distance from the camera.
+function man(ctx, x, y, scale, shirt, stride, number, skin = "#c99670") {
+  ctx.save(); ctx.translate(x, y); ctx.scale(scale, scale); ctx.lineCap = "round";
+  ctx.fillStyle = "#0004"; ctx.beginPath(); ctx.ellipse(0, 1, 9, 3.5, 0, 0, 7); ctx.fill();
+  const swing = Math.sin(stride) * 5;
+  const limb = (c, w, a, b, d, e) => { ctx.strokeStyle = c; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(d, e); ctx.stroke(); };
+  limb(skin, 3.5, -3, -11, -3 - swing, 0); limb(skin, 3.5, 3, -11, 3 + swing, 0);
+  limb("#f4f4f4", 4.5, -3, -13, -3 - swing * .4, -8); limb("#f4f4f4", 4.5, 3, -13, 3 + swing * .4, -8);
+  limb(skin, 3, -6, -23, -9 + swing * .7, -15); limb(skin, 3, 6, -23, 9 - swing * .7, -15);
+  ctx.fillStyle = shirt; ctx.fillRect(-6, -26, 12, 14); ctx.strokeStyle = "#fff6"; ctx.lineWidth = 1; ctx.strokeRect(-6, -26, 12, 14);
+  ctx.fillStyle = skin; ctx.beginPath(); ctx.arc(0, -31, 4.5, 0, 7); ctx.fill();
+  ctx.fillStyle = "#231a14"; ctx.beginPath(); ctx.arc(0, -32.5, 4.5, Math.PI, 0); ctx.fill();
+  if (number) { ctx.fillStyle = "#fff"; ctx.font = "bold 8px system-ui"; ctx.textAlign = "center"; ctx.fillText(number, 0, -16); }
+  ctx.restore();
 }
 
 /* ---------- World Cup ---------- */
@@ -233,7 +287,7 @@ function career() {
 /* ---------- Football match ---------- */
 function football(me, opp, done) {
   show(`<div class="score"><span style="border-bottom:4px solid ${color(me)}">${me} <span id="s0">0</span></span><span id="clock"></span><span style="border-bottom:4px solid ${color(opp)}"><span id="s1">0</span> ${opp}</span></div>
-  <canvas id="pitch" width="640" height="400"></canvas>
+  <canvas id="pitch" width="640" height="430"></canvas>
   <div class="pad"><div id="stick"><div id="knob"></div></div><div class="row"><button id="pass">Pass (K)</button><button class="primary" id="shoot">Shoot / Tackle (Space)</button></div></div>
   <p>You attack to the right. Move with arrow keys, WASD or the stick. The player with the white ring is yours.</p><button id="quit">Quit match</button>`);
   on("quit", home);
@@ -246,6 +300,9 @@ function football(me, opp, done) {
   const ball = { x: 0, y: 0, vx: 0, vy: 0, owner: null, free: 0 };
   const score = [0, 0], keys = {}, stick = { x: 0, y: 0 };
   let time = 90, pause = 1, last = null, raf, active = players[4], face = { x: 1, y: 0 };
+  let touched = 0, half = false, banner = "KICK OFF", bannerFor = 1;
+  const stands = stadium(112);
+  const say = (text, seconds = 1.2) => { banner = text; bannerFor = seconds; };
 
   function kickoff(side) {
     players.forEach(p => { p.x = p.hx; p.y = p.hy; p.stun = 0; });
@@ -255,6 +312,7 @@ function football(me, opp, done) {
   }
   function kick(p, tx, ty, speed) {
     const d = Math.hypot(tx - p.x, ty - p.y) || 1;
+    sfx.kick(); touched = p.s;
     Object.assign(ball, { owner: null, free: .25, vx: (tx - p.x) / d * speed, vy: (ty - p.y) / d * speed });
     p.stun = .2;
   }
@@ -285,6 +343,8 @@ function football(me, opp, done) {
   function update(dt) {
     if (pause > 0) { pause -= dt; return; }
     time -= dt; ball.free -= dt;
+    if (!half && time <= 45) { half = true; sfx.whistle(); kickoff(1); say("HALF TIME", 1.6); pause = 1.6; return; }
+    if (ball.owner) touched = ball.owner.s;
     players.forEach(p => p.stun -= dt);
     const chasers = [0, 1].map(s => players.filter(p => p.s === s && p.i).sort((a, b) => Math.hypot(a.x - ball.x, a.y - ball.y) - Math.hypot(b.x - ball.x, b.y - ball.y))[0]);
     active = ball.owner && !ball.owner.s ? ball.owner : chasers[0];
@@ -324,29 +384,73 @@ function football(me, opp, done) {
     if (inMouth && (ball.x < 6 || ball.x > W - 6)) {
       const side = ball.x > W / 2 ? 0 : 1;
       score[side]++; document.getElementById("s" + side).textContent = score[side];
-      kickoff(1 - side);
-    } else {
-      if (ball.x < 6 || ball.x > W - 6) { ball.vx *= -.6; ball.x = clamp(ball.x, 6, W - 6); }
-      if (ball.y < 6 || ball.y > H - 6) { ball.vy *= -.6; ball.y = clamp(ball.y, 6, H - 6); }
+      side ? sfx.groan() : sfx.cheer();
+      kickoff(1 - side); say("GOAL!", 1.8); pause = 1.8;
+    } else if (ball.y < 6 || ball.y > H - 6) {
+      restart(1 - touched, clamp(ball.x, 12, W - 12), ball.y < 6 ? 10 : H - 10, "THROW-IN");
+    } else if (ball.x < 6 || ball.x > W - 6) {
+      const defending = ball.x < W / 2 ? 0 : 1;
+      if (touched === defending) restart(1 - defending, ball.x < W / 2 ? 10 : W - 10, ball.y < H / 2 ? 10 : H - 10, "CORNER");
+      else restart(defending, defending ? W - 50 : 50, H / 2, "GOAL KICK");
     }
   }
-  function draw() {
-    for (let i = 0; i < 8; i++) { ctx.fillStyle = i % 2 ? "#2a9153" : "#2e9e5b"; ctx.fillRect(i * 80, 0, 80, H); }
-    ctx.strokeStyle = "#ffffffaa"; ctx.lineWidth = 2;
-    ctx.strokeRect(6, 6, W - 12, H - 12); ctx.strokeRect(6, 90, 90, 220); ctx.strokeRect(W - 96, 90, 90, 220);
-    ctx.beginPath(); ctx.moveTo(W / 2, 6); ctx.lineTo(W / 2, H - 6); ctx.moveTo(W / 2 + 50, H / 2); ctx.arc(W / 2, H / 2, 50, 0, 7); ctx.stroke();
-    ctx.fillStyle = "#fff"; ctx.fillRect(0, TOP, 6, BOT - TOP); ctx.fillRect(W - 6, TOP, 6, BOT - TOP);
-    players.forEach(p => {
-      ctx.beginPath(); ctx.arc(p.x, p.y, 10, 0, 7); ctx.fillStyle = kit[p.s]; ctx.fill();
-      ctx.lineWidth = p === active ? 3 : 1; ctx.strokeStyle = p === active ? "#fff" : p.i ? "#0008" : "#ffc93c"; ctx.stroke();
+  // Give the ball to a side at a spot; opponents are moved back.
+  function restart(side, x, y, text) {
+    const team = players.filter(p => p.s === side && (text === "GOAL KICK" ? !p.i : p.i));
+    const taker = team.sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0];
+    taker.x = x; taker.y = y; taker.stun = 0;
+    players.filter(p => p.s !== side).forEach(p => {
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d < 60) { p.x = clamp(x + (W / 2 - x) / Math.max(1, Math.abs(W / 2 - x)) * 70, 10, W - 10); p.stun = .6; }
     });
-    ctx.beginPath(); ctx.arc(ball.x, ball.y, 6, 0, 7); ctx.fillStyle = "#fff"; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "#222"; ctx.stroke();
-    document.getElementById("clock").textContent = Math.max(0, Math.ceil(time)) + "s";
+    Object.assign(ball, { x, y, vx: 0, vy: 0, owner: taker, free: .3 });
+    touched = side; pause = .7; sfx.whistle(); say(text, .9);
+    if (!side) active = taker;
+  }
+  // Side-on TV camera: the far touchline is higher up and narrower.
+  const sc = y => .76 + .24 * y / H;
+  const P = (x, y, z = 0) => [320 + (x - 320) * sc(y) * .98, 122 + y / H * 292 - z * sc(y)];
+  const path = (points, close) => { ctx.beginPath(); points.forEach((q, i) => { const [X, Y] = P(q[0], q[1], q[2]); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }); if (close) ctx.closePath(); };
+  const stride = players.map(() => ({ x: 0, y: 0, a: 0 }));
+  function goalFrame(x, back) {
+    ctx.strokeStyle = "#ffffff55"; ctx.lineWidth = 1;
+    for (let y = TOP; y <= BOT; y += 15) { path([[x, y, 44], [back, y, 30], [back, y, 0]]); ctx.stroke(); }
+    for (let z = 0; z <= 30; z += 10) { path([[back, TOP, z], [back, BOT, z]]); ctx.stroke(); }
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 4; path([[x, TOP, 0], [x, TOP, 44], [x, BOT, 44], [x, BOT, 0]]); ctx.stroke();
+  }
+  function draw() {
+    ctx.fillStyle = "#1f6b3d"; ctx.fillRect(0, 0, 640, 430); ctx.drawImage(stands, 0, 0);
+    for (let i = 0; i < 10; i++) { ctx.fillStyle = i % 2 ? "#2a9153" : "#31a35f"; path([[i * 64, 0], [i * 64 + 64, 0], [i * 64 + 64, H], [i * 64, H]], true); ctx.fill(); }
+    ctx.strokeStyle = "#ffffffcc"; ctx.lineWidth = 2;
+    [[6, 6, W - 6, H - 6], [6, 90, 96, 310], [W - 96, 90, W - 6, 310], [6, 140, 40, 260], [W - 40, 140, W - 6, 260]]
+      .forEach(([a, b, c, d]) => { path([[a, b], [c, b], [c, d], [a, d]], true); ctx.stroke(); });
+    path([[W / 2, 6], [W / 2, H - 6]]); ctx.stroke();
+    path(Array.from({ length: 41 }, (_, i) => [W / 2 + 56 * Math.cos(i / 20 * Math.PI), H / 2 + 56 * Math.sin(i / 20 * Math.PI)])); ctx.stroke();
+    goalFrame(6, -16); goalFrame(W - 6, W + 16);
+    const things = players.map((p, n) => ({ y: p.y, draw: () => {
+      const m = stride[n], moved = Math.hypot(p.x - m.x, p.y - m.y); m.a = moved > .2 ? m.a + Math.min(moved, 6) * .3 : 0; m.x = p.x; m.y = p.y;
+      const [X, Y] = P(p.x, p.y);
+      if (p === active) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 3; ctx.beginPath(); ctx.ellipse(X, Y, 14 * sc(p.y), 6 * sc(p.y), 0, 0, 7); ctx.stroke(); }
+      man(ctx, X, Y, sc(p.y) * 1.1, p.i ? kit[p.s] : p.s ? "#8e44ad" : "#00a6a6", m.a, p.i ? p.i + 6 : 1, ["#f2d3b1", "#c99670", "#8d5a3b"][(n * 7) % 3]);
+    } }));
+    things.push({ y: ball.y + 1, draw: () => {
+      const [X, Y] = P(ball.x, ball.y), r = 5 * sc(ball.y);
+      const lift = ball.owner ? 0 : Math.min(14, Math.hypot(ball.vx, ball.vy) / 30) * Math.abs(Math.sin(performance.now() / 140));
+      ctx.fillStyle = "#0005"; ctx.beginPath(); ctx.ellipse(X, Y, r, r / 2, 0, 0, 7); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(X, Y - r - lift, r, 0, 7); ctx.fill();
+      ctx.fillStyle = "#222"; ctx.beginPath(); ctx.arc(X, Y - r - lift, r * .4, 0, 7); ctx.fill();
+    } });
+    things.sort((a, b) => a.y - b.y).forEach(t => t.draw());
+    if (bannerFor > 0) {
+      ctx.fillStyle = "#000a"; ctx.fillRect(0, 222, 640, 56);
+      ctx.fillStyle = "#ffc93c"; ctx.font = "bold 34px system-ui"; ctx.textAlign = "center"; ctx.fillText(banner, 320, 262); ctx.textAlign = "start";
+    }
+    document.getElementById("clock").textContent = Math.min(90, Math.floor(90 - Math.max(0, time))) + "'";
   }
   function frame(t) {
     const dt = last === null ? 0 : Math.min(.05, (t - last) / 1000); last = t;
-    update(dt); draw();
-    if (time <= 0) { stop(); stop = null; return result("Full time", `${me} ${score[0]} – ${score[1]} ${opp}`, () => done(score[0], score[1])); }
+    bannerFor -= dt; update(dt); draw();
+    if (time <= 0) { sfx.whistle(); stop(); stop = null; return result("Full time", `${me} ${score[0]} – ${score[1]} ${opp}`, () => done(score[0], score[1])); }
     raf = requestAnimationFrame(frame);
   }
   const kd = e => {
@@ -405,17 +509,49 @@ function shootout(me, opp, done) {
   kickScreen("Best of five.");
 }
 
+/* ---------- Cricket ground, seen along the pitch ---------- */
+// z is depth: 0 is by the camera, 1 is the far end of the pitch.
+const depth = z => 1 / (1 + 2 * z);
+const at = (x, z, height = 0) => [320 + x * depth(z), 82 + 265 * depth(z) - height * depth(z)];
+function ground(ctx, stands) {
+  ctx.drawImage(stands, 0, 0);
+  const grass = ctx.createLinearGradient(0, 112, 0, 360); grass.addColorStop(0, "#1f7a43"); grass.addColorStop(1, "#37a862");
+  ctx.fillStyle = grass; ctx.fillRect(0, 112, 640, 248);
+  ctx.strokeStyle = "#ffffffdd"; ctx.lineWidth = 3; ctx.beginPath(); ctx.ellipse(320, 235, 355, 115, 0, 0, 7); ctx.stroke();
+  const strip = (a, b, half, fill) => { ctx.fillStyle = fill; ctx.beginPath(); [[-half, a], [half, a], [half, b], [-half, b]].forEach(([x, z], i) => { const q = at(x, z); i ? ctx.lineTo(...q) : ctx.moveTo(...q); }); ctx.fill(); };
+  strip(-.08, 1.1, 120, "#cfb07a");
+  [.1, .95].forEach(z => strip(z, z + .015, 150, "#fff"));
+}
+function stumps(ctx, z, broken) {
+  ctx.strokeStyle = "#f3e2b3"; ctx.lineWidth = 7 * depth(z);
+  [-16, 0, 16].forEach((x, i) => { ctx.beginPath(); ctx.moveTo(...at(x, z)); ctx.lineTo(...at(x + (broken ? (i - 1) * 24 : 0), z, broken && i ? 46 : 78)); ctx.stroke(); });
+}
+function batter(ctx, x, z, shirt, swung) {
+  const [X, Y] = at(x, z), k = depth(z) * 3.4;
+  man(ctx, X, Y, k, shirt, .4);
+  ctx.strokeStyle = "#e0b877"; ctx.lineWidth = 5 * k; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(X + 8 * k, Y - 15 * k);
+  ctx.lineTo(X + (swung ? 30 : 12) * k, Y - (swung ? 30 : 0) * k); ctx.stroke();
+  ctx.fillStyle = shirt; ctx.beginPath(); ctx.arc(X, Y - 32 * k, 5.5 * k, Math.PI, 0); ctx.fill();
+}
+function leather(ctx, x, z, height) {
+  const r = 11 * depth(z), [sx, sy] = at(x, z), [X, Y] = at(x, z, height);
+  ctx.fillStyle = "#0005"; ctx.beginPath(); ctx.ellipse(sx, sy, r, r / 2.5, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = "#c0141c"; ctx.beginPath(); ctx.arc(X, Y - r, r, 0, 7); ctx.fill();
+  ctx.strokeStyle = "#fff"; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(X, Y - r, r * .6, -.8, .8); ctx.stroke();
+}
+
 /* ---------- Cricket bowling ---------- */
 function bowling({ team, opp, balls, wickets }, done) {
   const kinds = ["Yorker", "Good length", "Bouncer"];
   show(`<div class="score"><span>${opp} batting <span id="runs"></span></span><span id="left"></span></div>
-  <canvas id="field" width="640" height="300"></canvas>
+  <canvas id="field" width="640" height="360"></canvas>
   <p id="msg">Pick a delivery, then press Release when the marker is in the yellow zone. Mix them up: repeating one is easier to hit.</p>
   <div class="row">${kinds.map((k, i) => `<button id="d${i}">${k} (${i + 1})</button>`).join("")}</div>
   <div class="row"><button class="primary" id="release">Release (Space)</button></div>
   <button id="quit">Quit match</button>`);
   on("quit", home);
   const cv = document.getElementById("field"), ctx = cv.getContext("2d"), msg = document.getElementById("msg");
+  const stands = stadium(112);
   const zone = lv(.09, .065, .045), period = lv(1800, 1400, 1100);
   let runs = 0, out = 0, bowled = 0, kind = 1, lastKind = null, flight = null, raf, over = false, start = performance.now();
   const hud = () => {
@@ -443,7 +579,8 @@ function bowling({ team, opp, balls, wickets }, done) {
       if (i === 5) out++; else runs += got;
       text = `${["Great ball.", "Decent ball.", "Loose ball."][grade]} ${i === 5 ? "WICKET!" : got ? got + " run" + (got > 1 ? "s" : "") + " to them." : "Dot ball."}`;
       lastKind = kind;
-      flight = { start: performance.now(), kind };
+      flight = { start: performance.now(), kind, wicket: i === 5 };
+      sfx.bat(); if (i === 5) sfx.cheer(); else if (got >= 4) sfx.groan();
     }
     button.disabled = true;
     msg.textContent = text; hud();
@@ -457,20 +594,22 @@ function bowling({ team, opp, balls, wickets }, done) {
     }
   }
   function draw() {
-    ctx.fillStyle = "#2e9e5b"; ctx.fillRect(0, 0, 640, 300);
-    ctx.fillStyle = "#d9bd83"; ctx.fillRect(40, 100, 560, 90);
-    ctx.fillStyle = "#fff"; for (let i = 0; i < 3; i++) { ctx.fillRect(580 + i * 7, 120, 4, 50); ctx.fillRect(48 + i * 7, 120, 4, 50); }
-    [[95, color(team)], [535, color(opp)]].forEach(([x, c]) => { ctx.fillStyle = c; ctx.fillRect(x, 95, 16, 55); ctx.beginPath(); ctx.arc(x + 8, 84, 11, 0, 7); ctx.fill(); });
+    ground(ctx, stands);
+    const t = flight ? (performance.now() - flight.start) / 800 : -1;
+    stumps(ctx, .98, t > 1 && flight.wicket);
+    batter(ctx, -30, .92, color(opp), t > .9 && !flight.wicket);
     if (flight) {
-      const t = (performance.now() - flight.start) / 800;
-      const bounce = [.9, .68, .4][flight.kind], height = [8, 45, 110][flight.kind];
-      const y = t < bounce ? 90 + 80 * (t / bounce) : 170 - height * Math.min(1, (t - bounce) / (1 - bounce));
-      ctx.beginPath(); ctx.arc(110 + 425 * Math.min(1, t), y, 8, 0, 7); ctx.fillStyle = "#c22"; ctx.fill();
+      const bounce = [.9, .68, .4][flight.kind], rise = [8, 45, 120][flight.kind], q = Math.min(1, t);
+      const height = t < bounce ? 130 * (1 - t / bounce) : rise * Math.min(1, (t - bounce) / (1 - bounce));
+      leather(ctx, 0, .08 + .84 * q, height);
       if (t > 1.1) { flight = null; start = performance.now(); button.disabled = over; }
     }
-    ctx.fillStyle = "#0d1b2a"; ctx.fillRect(70, 240, 500, 22);
-    ctx.fillStyle = "#ffc93c"; ctx.fillRect(320 - 500 * zone, 240, 1000 * zone, 22);
-    ctx.fillStyle = "#fff"; ctx.fillRect(68 + 500 * marker(), 232, 5, 38);
+    // The bowler runs a few steps and stands at the near end.
+    man(ctx, ...at(-95, .12), depth(.12) * 3.2, color(team), flight ? performance.now() / 70 : 0, "11");
+    stumps(ctx, .05);
+    ctx.fillStyle = "#0d1b2a"; ctx.fillRect(70, 326, 500, 22);
+    ctx.fillStyle = "#ffc93c"; ctx.fillRect(320 - 500 * zone, 326, 1000 * zone, 22);
+    ctx.fillStyle = "#fff"; ctx.fillRect(68 + 500 * marker(), 318, 5, 38);
     raf = requestAnimationFrame(draw);
   }
   kinds.forEach((_, i) => on("d" + i, () => pick(i)));
@@ -487,21 +626,23 @@ function bowling({ team, opp, balls, wickets }, done) {
 /* ---------- Cricket batting ---------- */
 function cricket({ team, target, balls, wickets }, done) {
   show(`<div class="score"><span>${team} <span id="runs"></span></span><span id="need"></span></div>
-  <canvas id="field" width="640" height="300"></canvas>
+  <canvas id="field" width="640" height="360"></canvas>
   <p id="msg">Press Bowl, then pick your shot when the ball is inside the yellow zone.</p>
   <div class="row"><button class="primary" id="bowl">Bowl (Space)</button><button id="s0">Defend (1)</button><button id="s1">Drive (2)</button><button id="s2">Big hit (3)</button></div>
   <button id="quit">Quit match</button>`);
   on("quit", home);
   const cv = document.getElementById("field"), ctx = cv.getContext("2d"), msg = document.getElementById("msg");
   const SWEET = .82, ease = lv(1.35, 1, .75);
-  let runs = 0, out = 0, bowled = 0, ball = null, hit = null, raf, over = false;
+  let runs = 0, out = 0, bowled = 0, ball = null, hit = null, raf, over = false, broke = false, speed = 0;
+  const stands = stadium(112);
   const hud = () => {
     document.getElementById("runs").textContent = `${runs}/${out}`;
     document.getElementById("need").textContent = `Need ${Math.max(0, target - runs)} from ${balls - bowled} balls`;
   };
   function bowl() {
     if (ball || over) return;
-    hit = null; ball = { start: performance.now(), ms: rnd(900, 1500) * lv(1.2, 1, .85) };
+    hit = null; broke = false; ball = { start: performance.now(), ms: rnd(900, 1500) * lv(1.2, 1, .85) };
+    speed = Math.round(clamp(205 - ball.ms / 17, 112, 156));
     msg.textContent = "Here it comes…";
     document.getElementById("bowl").disabled = true;
   }
@@ -516,7 +657,10 @@ function cricket({ team, target, balls, wickets }, done) {
     else { wicket = r < [.3, .55, .7][shot]; text = "Missed it."; }
     if (wicket) { got = 0; out++; if (shot !== null) text += " OUT!"; } else runs += got;
     if (shot !== null && !wicket) text += got ? ` ${got} run${got > 1 ? "s" : ""}.` : " No run.";
-    if (shot !== null && err < .2 * ease) hit = { start: performance.now(), dist: got };
+    if (shot !== null && err < .2 * ease) hit = { start: performance.now(), dist: got, side: Math.random() < .5 ? -1 : 1 };
+    broke = wicket && err >= .2 * ease;
+    if (shot !== null && err < .2 * ease) sfx.bat();
+    if (wicket) sfx.groan(); else if (got >= 4) sfx.cheer();
     msg.textContent = text; hud();
     document.getElementById("bowl").disabled = false;
     if (runs >= target || out >= wickets || bowled >= balls) {
@@ -531,23 +675,27 @@ function cricket({ team, target, balls, wickets }, done) {
   }
   const progress = () => (performance.now() - ball.start) / ball.ms;
   const swing = s => { if (ball) settle(s, progress()); };
+  // The ball reaches the bat (z = .14) exactly when the timing is perfect.
+  const zAt = p => Math.max(-.05, .95 - (p / SWEET) * .81);
   function draw() {
-    ctx.fillStyle = "#2e9e5b"; ctx.fillRect(0, 0, 640, 300);
-    ctx.fillStyle = "#d9bd83"; ctx.fillRect(40, 130, 560, 90);
-    ctx.fillStyle = "#ffc93c88"; ctx.fillRect(60 + 500 * (SWEET - .06 * ease), 130, 500 * .12 * ease, 90);
-    ctx.fillStyle = "#fff"; for (let i = 0; i < 3; i++) { ctx.fillRect(580 + i * 7, 150, 4, 50); ctx.fillRect(48 + i * 7, 150, 4, 50); }
-    ctx.fillStyle = color(team); ctx.fillRect(535, 125, 16, 55); ctx.beginPath(); ctx.arc(543, 114, 11, 0, 7); ctx.fill();
-    ctx.strokeStyle = "#8a5a2b"; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(536, 155); ctx.lineTo(hit ? 500 : 530, hit ? 135 : 205); ctx.stroke();
-    let b = null;
+    ground(ctx, stands);
+    const p = ball ? progress() : 0;
+    stumps(ctx, .98);
+    man(ctx, ...at(-60, ball ? .98 - Math.min(p, .2) : 1), depth(.95) * 3.2, "#8e44ad", ball && p < .25 ? performance.now() / 60 : 0, "11");
+    ctx.fillStyle = "#ffc93c66"; ctx.beginPath();
+    const near = zAt(SWEET + .06 * ease), far = zAt(SWEET - .06 * ease);
+    [[-120, near], [120, near], [120, far], [-120, far]].forEach(([x, z], i) => { const q = at(x, z); i ? ctx.lineTo(...q) : ctx.moveTo(...q); }); ctx.fill();
+    stumps(ctx, .05, broke);
+    batter(ctx, -62, .14, color(team), !!hit);
     if (ball) {
-      const p = progress();
-      b = [60 + 500 * p, 175 - Math.abs(Math.sin(Math.min(p, 1) * Math.PI * 1.35)) * 55];
+      const travel = p / SWEET, bounce = .62;
+      leather(ctx, 0, zAt(p), travel < bounce ? 120 * (1 - travel / bounce) : 55 * Math.min(1.4, (travel - bounce) / (1 - bounce)));
       if (p > 1.02) settle(null, p);
     } else if (hit) {
-      const t = Math.min(1, (performance.now() - hit.start) / 900), reach = 60 + hit.dist * 90;
-      b = [520 - reach * t, 165 - Math.sin(t * Math.PI) * hit.dist * 22 - t * 40];
+      const t = Math.min(1, (performance.now() - hit.start) / 1100);
+      leather(ctx, hit.side * t * (80 + hit.dist * 60), .14 + t * (.2 + hit.dist * .45), 30 + Math.sin(t * Math.PI) * (hit.dist === 6 ? 420 : hit.dist * 12));
     }
-    if (b) { ctx.beginPath(); ctx.arc(b[0], b[1], 8, 0, 7); ctx.fillStyle = "#c22"; ctx.fill(); }
+    if (speed) { ctx.fillStyle = "#000a"; ctx.fillRect(506, 118, 124, 26); ctx.fillStyle = "#fff"; ctx.font = "bold 15px system-ui"; ctx.fillText(speed + " km/h", 532, 136); }
     raf = requestAnimationFrame(draw);
   }
   on("bowl", bowl);
