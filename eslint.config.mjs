@@ -18,6 +18,8 @@ const eslintConfig = defineConfig([
     "ios/**",
     // Stocking standalone build output (bundled/minified assets).
     "stocking-standalone/dist/**",
+    // Global Cup Arena is its own project with its own Android build.
+    "world-games/**",
   ]),
   {
     // Pre-existing debt in this codebase — kept visible as warnings so CI
