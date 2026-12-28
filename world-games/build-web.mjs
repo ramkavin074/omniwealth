@@ -1,4 +1,4 @@
-// Copies the game into www/ for the Android app, with the 3D library bundled so it works offline.
+// Copies the game, with the 3D library bundled, into www/ (Android app) and ../public/arena/ (website, /arena).
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 const CDN = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js';
@@ -11,3 +11,8 @@ html = html
 mkdirSync('www', { recursive: true });
 writeFileSync('www/index.html', html);
 copyFileSync('node_modules/three/build/three.min.js', 'www/three.min.js');
+
+// The site serves it at /arena (no trailing slash), so the script path must be absolute.
+mkdirSync('../public/arena', { recursive: true });
+writeFileSync('../public/arena/index.html', html.replace('src="three.min.js"', 'src="/arena/three.min.js"'));
+copyFileSync('node_modules/three/build/three.min.js', '../public/arena/three.min.js');

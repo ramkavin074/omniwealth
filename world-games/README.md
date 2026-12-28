@@ -3,6 +3,11 @@
 An original football and cricket game. It is one file, `index.html`, and needs no server.
 It is separate from OmniWealth and has its own `package.json`.
 
+## Website
+
+`npm run web` also writes the game to `../public/arena/`, which the site serves at `/arena`.
+Run it and commit the result after changing `index.html`.
+
 ## Android app
 
 Needs Node, Java 21 and the Android SDK.

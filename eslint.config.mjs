@@ -20,6 +20,7 @@ const eslintConfig = defineConfig([
     "stocking-standalone/dist/**",
     // Global Cup Arena is its own project with its own Android build.
     "world-games/**",
+    "public/arena/**",
   ]),
   {
     // Pre-existing debt in this codebase — kept visible as warnings so CI

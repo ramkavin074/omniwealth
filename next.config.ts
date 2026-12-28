@@ -45,6 +45,10 @@ const nextConfig: NextConfig = {
     // The page was first published as /schoolos before the product was renamed OmniKalvi.
     return [{ source: "/schoolos", destination: "/omnikalvi", permanent: true }];
   },
+  async rewrites() {
+    // Global Cup Arena is a static page in public/arena, generated from world-games/.
+    return [{ source: "/arena", destination: "/arena/index.html" }];
+  },
   async headers() {
     return [
       {
