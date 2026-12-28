@@ -1,0 +1,17 @@
+{
+  "name": "global-cup-arena",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "web": "node build-web.mjs",
+    "sync": "npm run web && cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.5.0",
+    "@capacitor/core": "^8.5.0",
+    "three": "0.128.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.5.0"
+  }
+}
